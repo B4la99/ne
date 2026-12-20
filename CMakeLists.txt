@@ -47,6 +47,22 @@ target_include_directories(engine PRIVATE ${stb_SOURCE_DIR} ${cgltf_SOURCE_DIR})
 target_link_libraries(engine PUBLIC SDL3::SDL3 glm::glm)
 target_compile_definitions(engine PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE)
 
+# ---- Netzwerk (optional): ENet, UDP mit zuverlaessigen/unzuverlaessigen Paketen ----
+# ausschalten mit: cmake -DENGINE_NET=OFF ...  (dann wird ENet nicht geladen)
+option(ENGINE_NET "Netzwerk-Modul (ENet) in die Engine einbauen" ON)
+if(ENGINE_NET)
+    FetchContent_Declare(enet
+        GIT_REPOSITORY https://github.com/lsalzman/enet.git
+        GIT_TAG v1.3.18
+        GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(enet)
+    target_sources(engine PRIVATE src/net/net.cpp)
+    # ENet setzt seinen Include-Ordner nur fuer sich selbst, deshalb hier von Hand (nur fuer net.cpp noetig)
+    target_include_directories(engine PRIVATE ${enet_SOURCE_DIR}/include)
+    target_link_libraries(engine PUBLIC enet)       # unter Windows bringt enet ws2_32 und winmm selbst mit
+    target_compile_definitions(engine PUBLIC ENGINE_NET=1)
+endif()
+
 # ---- gamelib: Hilfs-Library fuers Spiel (GUI, spaeter Kollision). NICHT Teil der Engine. ----
 add_library(gamelib STATIC gamelib/gui.cpp)
 target_include_directories(gamelib PUBLIC ${CMAKE_SOURCE_DIR})     # #include "gamelib/gui.hpp"
@@ -90,6 +106,12 @@ add_dependencies(guidemo shaders assets)
 add_executable(audiodemo examples/audiodemo.cpp)
 target_link_libraries(audiodemo PRIVATE gamelib)
 add_dependencies(audiodemo shaders assets)
+
+if(ENGINE_NET)
+    add_executable(netdemo examples/netdemo.cpp)
+    target_link_libraries(netdemo PRIVATE gamelib)
+    add_dependencies(netdemo shaders assets)
+endif()
 
 if(WIN32)   # SDL3.dll neben die exe (liegt fuer alle Examples im selben Ordner)
     add_custom_command(TARGET matrix POST_BUILD

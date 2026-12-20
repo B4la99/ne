@@ -454,6 +454,116 @@ Intern: `.wav` -> `SDL_LoadWAV(path, &spec, &data, &length)` (SDL liest alle gä
 
 Panel mit Schiebereglern (Master, Effekte, Musik), Buttons und Tasten: **1** Beep, **2** Klick, **3** Beep mit zufälliger Höhe, **M** Musik an/aus, **S** alles stoppen. Zeigt die Zahl der Stimmen. Andere Musikdatei testen: `audiodemo.exe assets/music.wav`.
 
+## 12b. Netzwerk ✅  (`net/net.cpp`, `net/bytes.hpp`)  – optional, mit ENet
+
+**Idee:** Netzwerk über **UDP** mit der Library **ENet** (v1.3.18, per FetchContent). ENet bringt mit: Verbindungsaufbau, Ping, Timeout, Pakete **zuverlässig** (kommen an, richtige Reihenfolge) oder **unzuverlässig** (schnell, dürfen verloren gehen), mehrere Kanäle, große Pakete werden automatisch zerlegt. Die Engine liefert nur den **Transport**. Was synchronisiert wird (Protokoll, Vorhersage, Lobby) macht das Spiel bzw. die gamelib.
+
+Abschaltbar: `cmake -DENGINE_NET=OFF ...` (dann wird ENet nicht geladen, `netdemo` und `net.cpp` fehlen). Mit `ON` ist `ENGINE_NET=1` definiert. Unter Windows linkt ENet `ws2_32` und `winmm` selbst.
+
+### Die Klasse `Net` (`net.hpp`)
+
+Ein `Net`-Objekt ist entweder **Server** oder **Client**. Peer-ID = Nummer einer Verbindung: beim Server hat jeder Client eine (0 .. maxClients-1, wird nach dem Weggehen wiederverwendet), beim Client ist der Server immer `Net::SERVER` (= 0).
+
+| Befehl | Variablen | Warum / was |
+|---|---|---|
+| `net.startServer(port, maxClients=32, channels=2)` | `port` = UDP-Port (1..65535), `maxClients`, `channels` (1..255) | lauscht auf allen Netzwerkkarten. false (+Log), wenn Port belegt |
+| `net.startClient(channels=2)` | | Client-Host mit genau einer Verbindung. Verbindet noch nicht |
+| `net.connect(host, port, timeoutMs=7000)` | `host` = IP `"192.168.0.5"` oder Name `"localhost"` | startet den Verbindungsversuch, gibt **sofort** zurück. Ergebnis kommt als `Connected` oder `Disconnected` aus `poll`. Ein Name wird aufgelöst, das kann kurz warten |
+| `net.poll(ev)` | `ev` = `NetEvent` | nächstes Ereignis holen, false wenn keins da. **Jeden Frame** als `while (net.poll(ev)) {...}`. Sendet dabei auch alles Gesammelte. Ohne `poll` geht nichts raus |
+| `net.send(peer, channel, data, size, reliable=true)` | `reliable` true = sicher und in Reihenfolge (Chat, Anmeldung, Ereignisse), false = schnell, darf verloren gehen, ältere werden übersprungen (Positionen) | false bei ungültiger/nicht verbundener Peer-ID, Kanal ≥ channels, Paket > `MAX_PACKET`, `data == nullptr` mit size > 0 |
+| `net.send(peer, channel, writer, reliable)` | `writer` = `ByteWriter` | dasselbe mit einem fertig gebauten Paket |
+| `net.broadcast(channel, data, size, reliable)` / `(channel, writer, reliable)` | | dasselbe Paket an **alle** Verbundenen (Server -> alle Clients) |
+| `net.disconnect(peer)` | | freundlich beenden, danach kommt `Disconnected` |
+| `net.flush()` | | gesammelte Pakete sofort senden, statt erst im nächsten `poll` |
+| `net.stop()` | | trennt alle freundlich (wartet höchstens 0,3 s, damit die Gegenseite `Disconnected` bekommt), gibt den Host frei. Macht auch der Destruktor, doppelt aufrufen ist harmlos |
+| `isRunning()`, `isServer()`, `isClient()` | `host`, `server` | Zustand |
+| `isConnected(peer)`, `connectedCount()` | | aktive Verbindungen |
+| `pingMs(peer)` | `roundTripTime` | Umlaufzeit in ms, -1 = keine Verbindung. **Direkt nach dem Verbinden steht 500** (ENets Startwert), bis gemessen wurde |
+| `address(peer)` | | `"192.168.0.7:51234"`, leer wenn nicht verbunden |
+| `bytesSent()`, `bytesReceived()`, `resetStats()` | `totalSentData`, `totalReceivedData` | Summe seit Start / Reset. Für "Bytes pro Sekunde" die Differenz pro Sekunde bilden (ENet zählt als `Uint32`, bei langer Laufzeit zwischendurch `resetStats()`) |
+| Konstanten | `Net::SERVER = 0`, `Net::MAX_PACKET = 64 KiB` | größer als `MAX_PACKET` wird weder gesendet noch empfangen (Schutz gegen Riesenpakete von Fremden) |
+
+### `NetEvent`
+
+| Feld | Inhalt |
+|---|---|
+| `type` | `Connected` (Server: jemand ist da, Client: Verbindung steht), `Disconnected` (beendet, verloren oder **Verbindungsversuch fehlgeschlagen**), `Received`, `None` |
+| `peer` | von wem (Peer-ID) |
+| `channel` | Kanal (nur bei `Received`) |
+| `data` | Inhalt als `std::vector<Uint8>` (nur bei `Received`), lesen mit `ByteReader` |
+
+### Pakete bauen und lesen: `ByteWriter` / `ByteReader` (`bytes.hpp`)
+
+Warum nicht einfach eine `struct` schicken? Verschiedene Rechner/Compiler legen structs verschieden ab (Ausrichtung, Byte-Reihenfolge). Hier wird jedes Feld einzeln und immer gleich geschrieben (**little endian**).
+
+| Befehl | Warum / was |
+|---|---|
+| `w.u8(v)`, `w.u16(v)`, `w.u32(v)`, `w.i32(v)`, `w.f32(v)` | schreibt 1/2/4/4/4 Bytes. `f32` schreibt die 32 Bits des floats |
+| `w.str(text)` | Länge (u16, max 65535) + Zeichen |
+| `w.bytes(ptr, n)` | rohe Bytes anhängen |
+| `w.size()`, `w.ptr()`, `w.data()`, `w.clear()` | Inhalt |
+| `ByteReader r(ev.data)` (oder `(ptr, size)`) | liest in **derselben Reihenfolge** wie geschrieben |
+| `r.u8()`, `u16()`, `u32()`, `i32()`, `f32()`, `str()` | lesen. **Über das Ende hinaus** liefert 0 bzw. leeren Text und setzt `ok()` auf false. Es wird nie außerhalb des Speichers gelesen |
+| `r.ok()` | **nach dem Lesen immer prüfen**, bevor man den Werten traut. false = Paket war zu kurz/kaputt -> wegwerfen |
+| `r.left()` | noch ungelesene Bytes |
+
+### Typischer Ablauf
+
+```cpp
+// Server                                      // Client
+Net net;                                       Net net;
+net.startServer(7777);                         net.startClient();
+                                               net.connect("192.168.0.5", 7777);
+// jeden Frame:
+NetEvent ev;
+while (net.poll(ev)) {
+    if (ev.type == NetEvent::Connected)    { /* neuer Spieler ev.peer */ }
+    if (ev.type == NetEvent::Disconnected) { /* Spieler weg */ }
+    if (ev.type == NetEvent::Received) {
+        ByteReader r(ev.data);
+        Uint8 type = r.u8();  float x = r.f32();
+        if (!r.ok()) continue;                 // kaputtes Paket
+        /* Werte pruefen (isfinite, Bereich) bevor man sie benutzt! */
+    }
+}
+ByteWriter w; w.u8(2); w.f32(x);
+net.send(Net::SERVER, 1, w, false);            // Client -> Server, schnell
+```
+
+### Wie es innen funktioniert (`net.cpp`)
+
+| Teil | ENet-Befehl | Warum / was |
+|---|---|---|
+| Start | `enet_initialize()` / `enet_deinitialize()` | gelten fürs ganze Programm. Zähler `g_enetUsers`, damit mehrere `Net`-Objekte (z.B. Server+Client im selben Prozess) sich das teilen |
+| Server-Host | `enet_host_create(&addr, maxClients, channels, 0, 0)` mit `addr.host = ENET_HOST_ANY` | 0, 0 = Bandbreite unbegrenzt |
+| Client-Host | `enet_host_create(nullptr, 1, channels, 0, 0)` | keine feste Adresse, ein Platz |
+| Größenlimit | `host->maximumPacketSize = MAX_PACKET`, `maximumWaitingData = 1 MiB` | ENet verwirft größere Pakete |
+| Verbinden | `enet_address_set_host` + `enet_host_connect` + `enet_peer_timeout(peer, 0, min, max)` | kurzer Timeout nur für den Verbindungsaufbau, bei `Connected` wieder `enet_peer_timeout(peer, 0, 0, 0)` = ENet-Standard |
+| Ereignisse | `enet_host_service(host, &e, 0)` | 0 = nicht warten. Verarbeitet eingehende **und** ausgehende Pakete. `ev.peer = e.peer->incomingPeerID` |
+| Empfangen | `e.packet->data/dataLength` kopieren, dann `enet_packet_destroy` | wir geben dir eine Kopie, du musst nichts freigeben |
+| Senden | `enet_packet_create(data, size, flags)` + `enet_peer_send` | `ENET_PACKET_FLAG_RELIABLE` oder 0. Bei Fehler Paket selbst zerstören, sonst gehört es ENet |
+| Broadcast | `enet_host_broadcast` | ein Paket an alle |
+| Trennen | `enet_peer_disconnect`, beim Beenden warten auf Bestätigung | Gegenseite bekommt `Disconnected` |
+
+### Regeln und Grenzen
+
+- **Verbindungs-Timeout:** ENet verdoppelt die Wartezeit je Versuch und prüft nur nach ca. 0,5 / 1,5 / 3,5 / 7,5 / 15,5 s. `Disconnected` kommt beim ersten Zeitpunkt, der nicht kleiner als `timeoutMs` ist (Standard 7000 -> nach ca. 7,5 s). Ein abgestürzter Client wird vom Server nach ENets normalem Timeout (einige Sekunden bis 30 s) erkannt, ein sauber beendeter sofort.
+- **Keine Verschlüsselung, keine Anmeldung, keine Cheat-Sicherheit.** Alles, was von außen kommt, ist unvertraut: `ByteReader::ok()` prüfen, Zahlen auf `isfinite` und Bereiche prüfen, Peer-IDs prüfen. Der Server sollte maßgeblich sein.
+- **Kanäle sind unabhängig:** ein verlorenes Paket auf Kanal 0 bremst Kanal 1 nicht. Übliche Aufteilung: 0 = zuverlässig, 1 = schnell.
+- **Nicht gesendet pro Frame, sondern mit fester Rate** (z.B. 20-30 mal pro Sekunde), sonst wird viel zu viel Verkehr erzeugt.
+- **Windows-Firewall:** beim ersten Start eines Servers fragt Windows, ob der Zugriff erlaubt wird. Im Heimnetz "Private Netzwerke" erlauben. Aus dem Internet erreichbar nur mit Port-Weiterleitung (UDP) im Router.
+- Peer-IDs werden wiederverwendet: wer weggeht, dessen Daten sofort löschen (`Disconnected` abwarten), sonst erbt der Neue sie.
+- IPv6, Verschlüsselung, NAT-Durchdringung, Lobby/Server-Suche gibt es nicht.
+
+### Example `examples/netdemo.cpp`
+
+```
+netdemo.exe server [port]                    Server (Standard 7777)
+netdemo.exe client [host] [port] [auto]      Client (Standard 127.0.0.1:7777)
+```
+
+Jeder Client steuert ein Quadrat mit **WASD** (die Tasten stehen im Example, nicht in der Engine), `auto` lässt es im Kreis laufen. Der Server sammelt alle Positionen und verteilt sie, jeder sieht alle Quadrate. Protokoll: Kanal 0 zuverlässig für die Anmeldung (`WELCOME` mit deiner ID), Kanal 1 unzuverlässig für Positionen (`POS` Client -> Server 30x pro Sekunde, `STATE` Server -> alle 20x pro Sekunde). Fremde Quadrate gleiten weich zur Zielposition. Zum Testen auf einem Rechner: ein Fenster `server`, zwei Fenster `client`. Im LAN: auf dem Client die IP des Servers angeben.
+
 ## Muster, die sich wiederholen
 
 - **Info-Struct anlegen mit `= {}`**: setzt alles auf 0, du füllst nur, was du brauchst.
