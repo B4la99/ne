@@ -1,10 +1,263 @@
 # Befehlsliste der Engine
 
-Spalten: **Befehl** | **Variablen (was steht wo)** | **Warum / was er macht**
-Status: ✅ benutzen wir schon, 🔜 kommt noch.
+Diese Datei hat **zwei Teile**:
 
-Namensregel in SDL: `SDL_Create...` erzeugt etwas, `SDL_Release...` / `SDL_Destroy...` gibt es wieder frei.
-Alles, was du erzeugst, musst du selbst freigeben, im Destruktor, in umgekehrter Reihenfolge.
+- **Teil A: Unsere Klassen** (ab hier). Jede Klasse und jede Funktion, die wir selbst geschrieben haben: Befehl, wo die Variablen stehen und was sie halten, warum es das gibt, was die Funktion macht.
+- **Teil B: SDL-Befehle im Detail** (ab Kapitel 1). Zum Nachschlagen, welche SDL-Funktionen unsere Klassen benutzen und wie deren Strukturen (`...CreateInfo`) aufgebaut sind.
+- Neuere Kapitel (10 bis 12b) beschreiben die jeweilige Klasse direkt mit Funktionen **und** Innenleben. Sie gehören zu Teil A und sind unten im Verzeichnis aufgelistet.
+
+Spalten in den Tabellen: **Befehl** | **Variablen (was steht wo)** | **Warum / was er macht**
+Namensregel in SDL: `SDL_Create...` erzeugt etwas, `SDL_Release...` / `SDL_Destroy...` gibt es wieder frei. Alles, was du erzeugst, musst du selbst freigeben, im Destruktor, in umgekehrter Reihenfolge.
+
+---
+
+# TEIL A: Unsere Klassen
+
+## Verzeichnis
+
+| Klasse / Datei | Aufgabe | Kapitel |
+|---|---|---|
+| `Window` (`platform/window`) | Fenster erzeugen | A1 |
+| `Input` (`platform/input`) | Tastatur und Maus pro Frame | A2 |
+| `Mainloop` (`core/mainloop`) | Schleife, Zeit (`dt`), ruft deinen Frame auf | A3 |
+| `Gpu` (`render/gpu`) | Grafikkarte, Pipeline, Depth Buffer, ein Frame zeichnen | A4 |
+| `Vertex`, `MeshData`, `Mesh` (`render/mesh`) | Form auf der GPU | A5 |
+| `Texture` (`render/texture`) | Bild auf der GPU | A6 |
+| `Camera` (`render/camera`) | freie Kamera | A7 |
+| `Transform`, `Object`, `shapes` (`render/...`) | Position/Drehung/Größe, ein Ding in der Welt, fertige Formen | A8 |
+| Shader `basic.vert` / `basic.frag` | Programme auf der GPU | A9 |
+| Typisches `main` und Reihenfolgen | wie alles zusammenpasst | A10 |
+| `Model` | glTF-Modelle laden | Kapitel 10 |
+| `Draw2D` | 2D, Bilder, Text | Kapitel 11 |
+| `Gui` (gamelib) | Buttons, Slider, Panels | Kapitel 11b |
+| `Sound`, `Audio` | Töne | Kapitel 12 |
+| `Net`, `ByteWriter`, `ByteReader` | Netzwerk (ENet) | Kapitel 12b |
+
+---
+
+## A1. `Window`  (`platform/window.hpp/.cpp`)
+
+**Was:** Erzeugt das Fenster. Mehr nicht. Es wird **vor** allem anderen angelegt und stirbt als **Letztes**, weil sein Destruktor `SDL_Quit()` aufruft.
+
+| Befehl | Variablen | Warum / was |
+|---|---|---|
+| `Window w;` | `name` = `"default"`, `w`/`h` = 0, `uf` = 0 (Flags), `window` = nullptr | Standardwerte. Kopieren verboten (`= delete`), sonst würde das Fenster doppelt zerstört |
+| `w.setAll(name, breite, hoehe, flags)` | `name` = Titel, `breite`/`hoehe` in Pixeln (**0 = ganzer nutzbarer Bildschirm**), `flags` = `SDL_WindowFlags` (z.B. `SDL_WINDOW_RESIZABLE`, 0 = keine) | alle vier Einstellungen auf einmal |
+| `w.setName(text)`, `setWidth(n)`, `setHeight(n)`, `setUF(flags)` | wie oben, einzeln | einzelne Einstellung. **Wirken nur vor `init()`** |
+| `w.init()` | benutzt `name`, `w`, `h`, `uf`, schreibt `window` | `SDL_Init(SDL_INIT_VIDEO)`; ist `w` oder `h` 0, wird `autoreso()` aufgerufen; dann `SDL_CreateWindow`. Gibt `false` + Log bei Fehler |
+| `w.handle()` | gibt `SDL_Window*` | das rohe SDL-Fenster, das `Gpu::start`, `SDL_GetWindowSizeInPixels` usw. brauchen. **Das Fenster gehört weiter der `Window`-Klasse** |
+| `autoreso()` (private) | liest `SDL_GetDisplayUsableBounds` des Hauptbildschirms, füllt `w`/`h` wenn 0 | "nutzbarer Bereich" = ohne Taskbar |
+| `~Window()` | | `SDL_DestroyWindow(window)`, dann `SDL_Quit()` |
+
+Audio und Netzwerk starten ihre SDL-Teile selbst (`SDL_InitSubSystem`), `Window` startet nur Video.
+
+## A2. `Input`  (`platform/input.hpp/.cpp`)
+
+**Was:** Merkt sich, welche Tasten **gehalten**, in **diesem Frame gedrückt** oder in **diesem Frame losgelassen** wurden, plus die Mausbewegung dieses Frames. Die Engine gibt **keine Tasten vor**: die Zuordnung ("W = vorwärts") steht im Example bzw. Spiel.
+
+| Befehl | Variablen | Warum / was |
+|---|---|---|
+| `beginFrame()` | `justPressed`, `justReleased` (alle auf false), `dx`, `dy` (auf 0) | **am Anfang jedes Frames**, vor den Events. Löscht das, was nur einen Frame lang gilt. (Das macht `Mainloop` für dich) |
+| `handleEvent(e)` | `e` = ein `SDL_Event` | **für jedes Event.** `KEY_DOWN` (ohne `repeat`) -> `held` + `justPressed`; `KEY_UP` -> `held` false + `justReleased`; `MOUSE_MOTION` -> `dx += xrel`, `dy += yrel` |
+| `down(SDL_SCANCODE_W)` | `held[scancode]` | wird die Taste **gerade gehalten**? (Bewegung) |
+| `pressed(scancode)` | `justPressed[scancode]` | wurde sie **in diesem Frame gedrückt**? (einmalige Aktionen: Springen, Menü) |
+| `released(scancode)` | `justReleased[scancode]` | in diesem Frame losgelassen |
+| `mouseDown(SDL_BUTTON_LEFT)` | `button` = 1 links, 2 mitte, 3 rechts | Maustaste gerade gehalten (fragt `SDL_GetMouseState` ab) |
+| `mousePosX()`, `mousePosY()` | in Fensterpixeln, (0,0) oben links | **Position** des Zeigers (GUI, Klicks) |
+| `mouseX()`, `mouseY()` | `dx`, `dy` | **Bewegung** in diesem Frame (Kamera). Nur sinnvoll im "relative mouse mode" |
+| private Variablen | `held`, `justPressed`, `justReleased` = `std::array<bool, SDL_SCANCODE_COUNT>`, `dx`, `dy` = `float` | Zustand. Index = `SDL_Scancode` |
+
+Scancode = **physische** Taste (W sitzt immer links oben, auch bei anderem Layout).
+
+## A3. `Mainloop`  (`core/mainloop.hpp/.cpp`)
+
+**Was:** Die Schleife, die das Programm am Laufen hält. Du gibst ihr eine Funktion (`frame`), sie ruft sie jeden Durchlauf auf.
+
+| Befehl | Variablen | Warum / was |
+|---|---|---|
+| `Mainloop loop;` | `input` (eigenes `Input`), `last` (Zeit des letzten Frames, ns), `dt` (Sekunden seit letztem Frame) | |
+| `loop.run(frame)` | `frame` = `std::function<bool(float dt, const Input& input)>` | läuft, bis `frame` **false** zurückgibt oder das Fenster geschlossen wird. Ablauf pro Durchlauf: `getTime()` -> `input.beginFrame()` -> alle Events holen (`SDL_EVENT_QUIT` beendet, sonst `input.handleEvent(e)`) -> `frame(dt, input)` |
+| `getTime()` (private) | `now = SDL_GetTicksNS()`, `dt = (now - last) / 1e9f`, `last = now` | Zeit in Sekunden. `1e9` = Nanosekunden pro Sekunde |
+
+Die Geschwindigkeit der Schleife bestimmt die Bildwiederholrate (SDL_GPU wartet beim Präsentieren auf den Monitor). **Alle Bewegung mit `dt` multiplizieren**, dann ist sie auf jedem Rechner gleich schnell: `pos += speed * dt`.
+
+Benutzung: `loop.run([&](float dt, const Input& in){ ...; return true; });` `[&]` = die Lambda darf deine Variablen aus `main` benutzen.
+
+## A4. `Gpu`  (`render/gpu.hpp/.cpp`)
+
+**Was:** Besitzt die Grafikkarte (`SDL_GPUDevice`), die Pipeline (Shader + Einstellungen), den Depth Buffer und zeichnet einen Frame. Kopieren verboten.
+
+### Frei stehende Funktion
+
+| Befehl | Variablen | Warum / was |
+|---|---|---|
+| `loadShader(device, "basic.vert.spv", stage, uniforms, samplers)` | `stage` = `SDL_GPU_SHADERSTAGE_VERTEX` / `FRAGMENT`; `uniforms` = Anzahl `uniform`-Blöcke im Shader; `samplers` = Anzahl Texturen im Shader | liest die `.spv`-Datei (Pfad ab dem Ordner der .exe), baut `SDL_GPUShaderCreateInfo` (`entrypoint = "main"`, `format = SPIRV`), gibt `SDL_GPUShader*` oder `nullptr`. Stimmen `uniforms`/`samplers` nicht mit dem Shader überein -> Vulkan-Validation-Fehler |
+
+### Einrichten (einmal)
+
+| Befehl | Variablen | Warum / was |
+|---|---|---|
+| `start(win)` | `window = win` (gehört `Window`), `device`, `depthFormat` | `SDL_CreateGPUDevice(SPIRV, true, NULL)` (true = Debug-Meldungen), `SDL_ClaimWindowForGPUDevice` (Gerät darf in dieses Fenster zeichnen). Depth-Format: `D32_FLOAT`, falls nicht unterstützt `D24_UNORM`. Dann `createPipeline()` und die weiße Textur `white` (1x1 Pixel) |
+| `createPipeline()` (private) | `pipeline` | lädt `basic.vert.spv` (1 Uniform) und `basic.frag.spv` (1 Sampler). Vertex-Layout: 3 Attribute (Position `FLOAT3` bei `offsetof(Vertex, x)`, Farbe `FLOAT3` bei `r`, UV `FLOAT2` bei `u`), `pitch = sizeof(Vertex)`. Depth Test `LESS` mit Schreiben. `cull_mode = BACK`, `front_face = COUNTER_CLOCKWISE`. Danach Shader freigeben |
+| `createDepth(w, h)` (private) | `depth`, `depthW`, `depthH` | neuer Depth Buffer in Fenstergröße (alter wird vorher freigegeben) |
+| `getDevice()` | gibt `device` | für `Mesh::create`, `Texture::load`, `Draw2D::create` usw. |
+| `getCmd()`, `getPass()` | `cmd` (gilt ab `colcoms()`), `pass` (gilt zwischen `beginPass` und `endPass`) | für Klassen, die selbst in den Frame zeichnen (`Draw2D`) |
+| `getDepthFormat()`, `getColorFormat()` | | damit andere Pipelines zum Render Pass passen |
+
+### Ein Frame (immer in dieser Reihenfolge)
+
+| Schritt | Befehl | Variablen | Warum / was |
+|---|---|---|---|
+| 1 | `colcoms()` | `cmd` | holt einen Command Buffer (= Befehlsliste, wird gesammelt und später auf einmal abgeschickt). `false` = nicht zeichnen |
+| 2 | `getPic()` | `screen` (Bild des Frames), `w`, `h` | `SDL_WaitAndAcquireGPUSwapchainTexture`. **`false` bei minimiertem Fenster** (dann nicht zeichnen). Ändert sich die Fenstergröße (`w != depthW`), wird der Depth Buffer neu erzeugt |
+| 3 | `beginPass(farbe)` | `farbe` = `SDL_FColor{r,g,b,a}` 0..1 | startet den Render Pass: Bild mit `farbe` füllen (`LOADOP_CLEAR`), Depth Buffer auf 1.0 (ganz weit weg), Ergebnis behalten (`STOREOP_STORE`), Pipeline binden |
+| 4 | `draw(obj, viewProj)` | `obj` = `Object`, `viewProj` = `proj * view` der Kamera | **der normale Weg.** Matrix = `viewProj * obj.transform.matrix()`. Ohne Textur nimmt es `white`. Ohne `mesh` passiert nichts |
+| 4 | `draw(mesh, tex, mvp)` | `mvp` = fertige Matrix | ein Mesh mit Textur, beliebig oft pro Frame. Schickt `mvp` per `SDL_PushGPUVertexUniformData(cmd, 0, ...)` (**für jedes Objekt neu**, weil das Uniform für alle folgenden Draws gilt), bindet die Textur, zeichnet |
+| 4 | `draw(mesh, mvp)` | | wie oben mit weißer Textur |
+| 5 | `endPass()` | | `SDL_EndGPURenderPass`, `pass = nullptr` |
+| 6 | `subGpu()` | | `SDL_SubmitGPUCommandBuffer(cmd)`: abschicken. **Immer aufrufen, auch wenn `getPic()` false war** |
+
+### Aufräumen
+
+`~Gpu()` in dieser Reihenfolge: `white.destroy()`, Depth Buffer, Pipeline, `SDL_ReleaseWindowFromGPUDevice`, **dann erst** `SDL_DestroyGPUDevice`. Alles, was Speicher auf der GPU hält (`Mesh`, `Texture`, `Model`, `Draw2D`), muss **vorher** zerstört werden. Deshalb in `main` **nach** `Gpu` anlegen (Destruktoren laufen rückwärts).
+
+### Variablen von `Gpu`
+
+| Variable | Typ | Was steht drin |
+|---|---|---|
+| `window` | `SDL_Window*` | das Fenster (gehört `Window`) |
+| `device` | `SDL_GPUDevice*` | die Grafikkarte |
+| `pipeline` | `SDL_GPUGraphicsPipeline*` | Shader + alle Einstellungen, einmal gebaut |
+| `cmd` | `SDL_GPUCommandBuffer*` | Befehlsliste dieses Frames |
+| `screen` | `SDL_GPUTexture*` | das Bild dieses Frames (nullptr bei minimiertem Fenster) |
+| `pass` | `SDL_GPURenderPass*` | läuft nur zwischen `beginPass` und `endPass` |
+| `white` | `Texture` | 1x1 weißer Pixel für Objekte ohne Textur |
+| `depth` | `SDL_GPUTexture*` | Tiefenwert pro Pixel |
+| `depthFormat`, `depthW`, `depthH` | | Format und Größe des Depth Buffers |
+
+## A5. `Vertex`, `MeshData`, `Mesh`  (`render/mesh.hpp/.cpp`)
+
+**Was:** Eine Form (Dreiecke) im Speicher der Grafikkarte.
+
+| Name | Inhalt | Warum / was |
+|---|---|---|
+| `struct Vertex` | `float x,y,z` (Position), `float r,g,b` (Farbe = Tönung, **weiß (1,1,1) zeigt die Textur unverändert**), `float u,v` (Textur-Koordinate, **0,0 = oben links**) | eine Ecke, 8 floats = 32 Bytes. **Die Reihenfolge muss zum Layout in `createPipeline` und zu `basic.vert` passen** |
+| `struct MeshData` | `std::vector<Vertex> vertices`, `std::vector<Uint16> indices` | Rohdaten einer Form, noch nicht auf der GPU (kommen aus `shapes`, `Model` oder von dir) |
+| `mesh.create(dev, vertices, indices)` | `dev` = `gpu.getDevice()`; Indices: je 3 = ein Dreieck, **gegen den Uhrzeigersinn** von vorne | **einmal** aufrufen. 1) `vertexBuffer` + `indexBuffer` auf der GPU, 2) Transfer Buffer, 3) Daten reinkopieren (erst Vertices, dahinter Indices), 4) Copy Pass: Transfer -> GPU. `false` bei leeren Daten oder zweitem Aufruf |
+| `mesh.create(dev, data)` | `data` = `MeshData` | dasselbe, z.B. `create(dev, cubeData())` |
+| `mesh.draw(pass)` | | **macht `Gpu::draw` für dich.** Bindet Vertex- und Index Buffer, `SDL_DrawGPUIndexedPrimitives(pass, indexCount, 1, 0, 0, 0)` |
+| `~Mesh()` | | gibt beide Buffer frei. Kopieren verboten |
+| Variablen | `device` (gemerkt, gehört `Gpu`), `vertexBuffer`, `indexBuffer`, `indexCount` | |
+
+Grenze: **`Uint16`-Indices** = höchstens 65535 Vertices pro Mesh.
+
+## A6. `Texture`  (`render/texture.hpp/.cpp`)
+
+**Was:** Ein Bild auf der GPU, plus ein **Sampler** (= wie das Bild gelesen wird).
+
+| Befehl | Variablen | Warum / was |
+|---|---|---|
+| `tex.load(dev, "assets/test.png", smooth=false)` | `file` ab dem Ordner der .exe; `smooth` false = harte Pixel (`NEAREST`, Pixel-Look), true = weich (`LINEAR`) | Datei lesen (`SDL_LoadFile`), dann `loadFromMemory`. PNG, JPG usw. (stb_image) |
+| `tex.loadFromMemory(dev, data, size, smooth)` | `data`/`size` = die **komprimierten** Bytes einer PNG/JPG im Speicher | `stbi_load_from_memory(..., 4)` (immer RGBA), dann `create`. Gebraucht für Bilder in `.glb`-Dateien |
+| `tex.create(dev, w, h, rgba, smooth)` | `rgba` = `w * h * 4` Bytes (je Pixel r,g,b,a) | 1) Textur `R8G8B8A8_UNORM`, 2) Sampler (`REPEAT` in u, v, w = außerhalb 0..1 wiederholen), 3) Transfer Buffer, 4) Copy Pass. Kein Mipmapping. Bei Fehler wird alles wieder freigegeben |
+| `tex.bind(pass, slot=0)` | `slot` = welcher Sampler im Fragment Shader | `SDL_BindGPUFragmentSamplers` mit `{texture, sampler}`. Macht `Gpu::draw` für dich |
+| `tex.destroy()` | | gibt Sampler und Textur frei (macht auch der Destruktor). **Vor `SDL_DestroyGPUDevice`** |
+| Variablen | `device` (gemerkt), `texture`, `sampler` | Kopieren verboten |
+
+## A7. `Camera`  (`render/camera.hpp/.cpp`)
+
+**Was:** Freie Kamera (Fly-Cam). Bekommt **nur Zahlen** (Mausbewegung, Eingaben -1..1), keine Tasten.
+
+| Befehl | Variablen | Warum / was |
+|---|---|---|
+| `setPosition(vec3)`, `setSpeed(s)`, `setSensitivity(s)`, `setFov(grad)` | `pos`, `speed` (4.0, Einheiten pro Sekunde), `sens` (0.0025, Radiant pro Pixel), `fov` (60 Grad) | Einstellungen |
+| `look(dx, dy)` | `dx`, `dy` = `input.mouseX()/mouseY()` | `yaw += dx * sens` (Maus rechts = nach rechts drehen), `pitch -= dy * sens` (Maus hoch = nach oben schauen). `pitch` auf ±89 Grad begrenzt (bei 90 gäbe es kein "rechts" mehr) |
+| `move(fwd, side, lift, dt)` | je -1..1: vor/zurück, rechts/links, hoch/runter; `dt` in Sekunden | Eingabe-Vektor wird auf Länge 1 gebracht (**diagonal nicht schneller**), dann `pos += (right*side + up*lift + forward*fwd) * speed * dt` |
+| `forward()` | `yaw`, `pitch` | Blickrichtung (Länge 1): `(sin(yaw)*cos(pitch), sin(pitch), -cos(yaw)*cos(pitch))`. `yaw = 0` schaut nach **-Z** |
+| `right()` | | `normalize(cross(forward, (0,1,0)))` |
+| `view()` | | `glm::lookAt(pos, pos + forward, up)`: schiebt die Welt so, dass die Kamera im Ursprung steht |
+| `proj(aspect)` | `aspect` = Breite / Höhe | `glm::perspective(radians(fov), aspect, nearPlane, farPlane)` (0.1 bis 100) |
+| `position()` | | `pos` |
+| Variablen | `pos`, `yaw`, `pitch`, `speed`, `sens`, `fov`, `nearPlane`, `farPlane` | |
+
+Im Frame: `viewProj = cam.proj(w / (float)h) * cam.view();`, jedes Objekt wird mit `viewProj * transform.matrix()` gezeichnet (macht `Gpu::draw`). Reihenfolge: **von rechts nach links lesen**: erst Modell-Matrix, dann view, dann proj.
+
+## A8. `Transform`, `Object`, `shapes`  (`render/transform.hpp`, `object.hpp`, `shapes.hpp/.cpp`)
+
+| Name | Variablen | Warum / was |
+|---|---|---|
+| `struct Transform` | `pos` (vec3, Welt), `rot` (vec3, **Radiant** um X, Y, Z), `scale` (vec3, 1 = Originalgröße) | wo steht ein Ding, wie gedreht, wie groß |
+| `transform.matrix()` | | die Model-Matrix = `T * Ry * Rx * Rz * S`. Von rechts nach links: erst skalieren, dann drehen, dann verschieben |
+| `struct Object` | `mesh` (`const Mesh*`), `texture` (`const Texture*`, nullptr = weiß), `transform` | ein Ding in der Welt. **Besitzt weder Mesh noch Texture**, zeigt nur darauf: 100 Würfel teilen sich eine Form und ein Bild. Mesh/Texture müssen **länger leben** als alle Objects, die darauf zeigen |
+| `cubeData()` | | `MeshData` eines Würfels 1x1x1, Mitte im Ursprung, **24 Vertices** (jede Seite braucht eigene UVs) und 36 Indices, weiß, jede Seite zeigt das ganze Bild |
+| `quadData(uvRepeat=1)` | `uvRepeat` = wie oft das Bild wiederholt wird | Fläche 1x1 in der XY-Ebene, Vorderseite zeigt nach +Z. **Boden:** `rot.x = -pi/2` (liegt flach, Vorderseite oben), `scale = (breite, tiefe, 1)`, `quadData(20)` für 20 Wiederholungen |
+
+Einen Würfel in die Welt stellen:
+```cpp
+Mesh cube;  cube.create(gpu.getDevice(), cubeData());      // einmal
+Object o;   o.mesh = &cube;  o.texture = &tex;  o.transform.pos = {0, 1, -5};
+...                                                          // jeden Frame:
+o.transform.rot.y += dt;                                    // drehen
+gpu.draw(o, viewProj);                                      // zwischen beginPass und endPass
+```
+
+## A9. Shader `basic.vert` / `basic.frag`  (`shaders/`)
+
+GLSL 450, CMake kompiliert sie mit `glslc` zu `.spv` neben die .exe. SDL_GPU legt fest: **Vertex-Uniforms = `set 1`, Fragment-Samplers = `set 2`, Fragment-Uniforms = `set 3`**.
+
+| Teil | Inhalt | Warum / was |
+|---|---|---|
+| `basic.vert` Eingänge | `location 0` `vec3 pos`, `location 1` `vec3 inColor`, `location 2` `vec2 inUV` | kommen aus dem Vertex Buffer, **Reihenfolge = `Vertex` und Attribute in `createPipeline`** |
+| `basic.vert` Uniform | `layout(set=1, binding=0) uniform Camera { mat4 mvp; }` | die Matrix, die `Gpu::draw` mit `SDL_PushGPUVertexUniformData` schickt |
+| `basic.vert` Arbeit | `gl_Position = mvp * vec4(pos, 1.0)`; `color`/`uv` an den Fragment Shader | rechnet jede Ecke an ihren Platz auf dem Bildschirm |
+| `basic.frag` | `layout(set=2, binding=0) uniform sampler2D tex;` `outColor = texture(tex, uv) * vec4(color, 1.0)` | Pixel aus dem Bild, getönt mit der Vertex-Farbe |
+| `ui.vert` / `ui.frag` | siehe Kapitel 11 | 2D mit Orthogonal-Matrix und Alpha |
+
+## A10. Typisches `main` und die Reihenfolgen
+
+```cpp
+Window window;   window.setAll("titel", 1280, 720, 0);   window.init();     // 1. zuerst, stirbt zuletzt
+Gpu gpu;         gpu.start(window.handle());                                // 2.
+Mesh cube;       cube.create(gpu.getDevice(), cubeData());                  // 3. alles mit GPU-Speicher NACH Gpu
+Texture tex;     tex.load(gpu.getDevice(), "assets/test.png");
+Camera cam;      cam.setPosition({0, 2, 8});
+Object o;        o.mesh = &cube;  o.texture = &tex;
+
+Mainloop loop;
+loop.run([&](float dt, const Input& in) {
+    if (in.pressed(SDL_SCANCODE_ESCAPE)) return false;                      // beenden
+    cam.look(in.mouseX(), in.mouseY());                                     // Steuerung steht hier, nicht in der Engine
+    cam.move(in.down(SDL_SCANCODE_W) - in.down(SDL_SCANCODE_S), in.down(SDL_SCANCODE_D) - in.down(SDL_SCANCODE_A), 0, dt);
+
+    int w, h;  SDL_GetWindowSizeInPixels(window.handle(), &w, &h);
+    if (w == 0 || h == 0) return true;                                      // minimiert
+    glm::mat4 viewProj = cam.proj((float)w / h) * cam.view();
+
+    if (gpu.colcoms()) {
+        if (gpu.getPic()) {
+            gpu.beginPass({0.0f, 0.5f, 0.5f, 1.0f});
+            gpu.draw(o, viewProj);
+            gpu.endPass();
+        }
+        gpu.subGpu();                                                       // IMMER
+    }
+    return true;
+});
+```
+
+| Was | Regel |
+|---|---|
+| **Anlegen** | `Window` -> `Gpu` -> `Draw2D`, `Mesh`, `Texture`, `Model` -> `Sound` -> `Audio`/`Net` |
+| **Zerstören** | automatisch rückwärts: Audio/Net, Sound, GPU-Ressourcen, `Gpu`, **zuletzt** `Window` (`SDL_Quit`) |
+| **Frame** | `colcoms` -> `getPic` -> (`Draw2D::upload`) -> `beginPass` -> `draw` ... -> (`Draw2D::draw`) -> `endPass` -> `subGpu` |
+| **Zeit** | alles Bewegen mit `dt` multiplizieren |
+| **Wer besitzt was** | `Window` besitzt das Fenster, `Gpu` das Device, `Mesh`/`Texture`/`Model` ihre GPU-Buffer, `Object` **nichts** (zeigt nur) |
+
+---
+
+# TEIL B: SDL-Befehle im Detail (zum Nachschlagen)
+
+Hier steht, **welche SDL-Funktion unsere Klassen aufrufen** und wie ihre Strukturen aufgebaut sind. Kapitel 1 bis 9 gehören zu den Klassen A1 bis A8. Status: ✅ benutzen wir schon, 🔜 kommt noch.
 
 ---
 
@@ -566,6 +819,10 @@ Jeder Client steuert ein Quadrat mit **WASD** (die Tasten stehen im Example, nic
 
 ## Muster, die sich wiederholen
 
+- **Info-Struct anlegen mit `= {}`**: setzt alles auf 0, du füllst nur, was du brauchst.
+- **Erzeugen → benutzen → freigeben**: jedes `SDL_Create...` hat ein `SDL_Release...`. Alles im Destruktor, rückwärts.
+- **Fehler prüfen**: Create-Funktionen geben `nullptr`, andere `false`. Dann `SDL_Log("%s", SDL_GetError())`.
+- **`location`** im Shader = Port. `binding` = Slot beim Bind/Push. `set` ist bei SDL_GPU festgelegt: Vertex-Uniforms `1`, Fragment-Samplers `2`, Fragment-Uniforms `3`.
 - **Info-Struct anlegen mit `= {}`**: setzt alles auf 0, du füllst nur, was du brauchst.
 - **Erzeugen → benutzen → freigeben**: jedes `SDL_Create...` hat ein `SDL_Release...`. Alles im Destruktor, rückwärts.
 - **Fehler prüfen**: Create-Funktionen geben `nullptr`, andere `false`. Dann `SDL_Log("%s", SDL_GetError())`.
