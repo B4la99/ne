@@ -4,7 +4,16 @@ project(engine CXX C)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)   # exe, dll und Shader
+
+# Nur wenn die Engine das Hauptprojekt ist: Examples bauen und exe nach build/bin.
+# Als Unterprojekt (FetchContent/add_subdirectory) bleibt beides aus und das Hauptprojekt bestimmt.
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set(ENGINE_IS_TOP ON)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)   # exe, dll und Shader
+else()
+    set(ENGINE_IS_TOP OFF)
+endif()
+option(ENGINE_BUILD_EXAMPLES "Examples mitbauen" ${ENGINE_IS_TOP})
 
 # ---- Fertige Libraries (werden nur einmal gebaut) ----
 include(FetchContent)
@@ -63,58 +72,48 @@ if(ENGINE_NET)
     target_compile_definitions(engine PUBLIC ENGINE_NET=1)
 endif()
 
-# ---- gamelib: Hilfs-Library fuers Spiel (GUI, spaeter Kollision). NICHT Teil der Engine. ----
-add_library(gamelib STATIC gamelib/gui.cpp)
-target_include_directories(gamelib PUBLIC ${CMAKE_SOURCE_DIR})     # #include "gamelib/gui.hpp"
-target_link_libraries(gamelib PUBLIC engine)
-
-# ---- Shader automatisch kompilieren ----
+# ---- Shader automatisch kompilieren (nach build/<engine>/shaders, immer, auch als Unterprojekt) ----
 find_program(GLSLC glslc REQUIRED)
+set(ENGINE_SHADER_DIR ${CMAKE_CURRENT_BINARY_DIR}/shaders)
 set(SPV_FILES)
 foreach(SHADER basic.vert basic.frag ui.vert ui.frag)
-    set(SPV ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${SHADER}.spv)
+    set(SPV ${ENGINE_SHADER_DIR}/${SHADER}.spv)
     add_custom_command(OUTPUT ${SPV}
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}
-        COMMAND ${GLSLC} ${CMAKE_SOURCE_DIR}/shaders/${SHADER} -o ${SPV}
-        DEPENDS ${CMAKE_SOURCE_DIR}/shaders/${SHADER})
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${ENGINE_SHADER_DIR}
+        COMMAND ${GLSLC} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${SHADER} -o ${SPV}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${SHADER})
     list(APPEND SPV_FILES ${SPV})
 endforeach()
-add_custom_target(shaders DEPENDS ${SPV_FILES})
+add_custom_target(engine_shaders DEPENDS ${SPV_FILES})
+set_property(GLOBAL PROPERTY ENGINE_SPV_FILES "${SPV_FILES}")   # die Funktion unten laeuft im Scope des Aufrufers
 
-# ---- Assets (Bilder usw.) neben die exe kopieren ----
-add_custom_target(assets ALL
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${CMAKE_SOURCE_DIR}/assets ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets)
+# ---- engine_setup(ziel): in jedes Programm einbauen, das die Engine nutzt ----
+# Legt die kompilierten Shader (und unter Windows SDL3.dll) neben die exe von "ziel".
+function(engine_setup target)
+    get_property(spv GLOBAL PROPERTY ENGINE_SPV_FILES)
+    add_dependencies(${target} engine_shaders)
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${spv} $<TARGET_FILE_DIR:${target}>)
+    if(WIN32)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${target}>)
+    endif()
+endfunction()
 
-# ---- Examples ----
-add_executable(matrix examples/matrix.cpp)
-target_link_libraries(matrix PRIVATE engine)
-add_dependencies(matrix shaders)
+# ---- Examples (nur wenn ENGINE_BUILD_EXAMPLES) ----
+if(ENGINE_BUILD_EXAMPLES)
+    # Assets der Examples neben die exe kopieren
+    add_custom_target(assets ALL
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_CURRENT_SOURCE_DIR}/assets ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets)
 
-add_executable(camdemo examples/camdemo.cpp)
-target_link_libraries(camdemo PRIVATE engine)
-add_dependencies(camdemo shaders assets)
-
-add_executable(modeldemo examples/modeldemo.cpp)
-target_link_libraries(modeldemo PRIVATE engine)
-add_dependencies(modeldemo shaders assets)
-
-add_executable(guidemo examples/guidemo.cpp)
-target_link_libraries(guidemo PRIVATE gamelib)
-add_dependencies(guidemo shaders assets)
-
-add_executable(audiodemo examples/audiodemo.cpp)
-target_link_libraries(audiodemo PRIVATE gamelib)
-add_dependencies(audiodemo shaders assets)
-
-if(ENGINE_NET)
-    add_executable(netdemo examples/netdemo.cpp)
-    target_link_libraries(netdemo PRIVATE gamelib)
-    add_dependencies(netdemo shaders assets)
-endif()
-
-if(WIN32)   # SDL3.dll neben die exe (liegt fuer alle Examples im selben Ordner)
-    add_custom_command(TARGET matrix POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        $<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:matrix>)
+    set(EXAMPLES matrix camdemo modeldemo)
+    foreach(E ${EXAMPLES})
+        set(NAME ${E})
+        add_executable(${NAME} examples/${NAME}.cpp)
+        target_link_libraries(${NAME} PRIVATE engine)
+        engine_setup(${NAME})
+        add_dependencies(${NAME} assets)
+    endforeach()
 endif()

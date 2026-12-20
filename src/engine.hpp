@@ -14,6 +14,7 @@
 #include "assets/model.hpp"
 #include "audio/sound.hpp"
 #include "audio/audio.hpp"
+#ifdef ENGINE_NET       // nur wenn die Engine mit Netzwerk gebaut wurde (-DENGINE_NET=ON)
 #include "net/bytes.hpp"
 #include "net/net.hpp"
-#include "../gamelib/gui.hpp"
+#endif
