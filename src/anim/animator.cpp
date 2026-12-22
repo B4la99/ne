@@ -51,14 +51,14 @@ void Animator::evaluate(const Skeleton& skel, const Clip* clip, float time, std:
     }
 
     // 2. Welt-Matrix jedes Joints: Eltern zuerst (order), dann world = parentWorld * local.
-    //    Eine Wurzel hat keinen Eltern-Joint, nimmt aber die Matrix des Nodes ueber dem Skelett.
+    //    Eine Wurzel hat keinen Eltern-Joint, outerWorld = Nodes ohne Joint darueber.
     std::vector<glm::mat4> world(n);
     for(int j : skel.order){
         glm::mat4 m = glm::translate(glm::mat4(1.0f), local[j].t)
                     * glm::mat4_cast(glm::normalize(local[j].r))
                     * glm::scale(glm::mat4(1.0f), local[j].s);
         int p = skel.parent[j];
-        world[j] = (p >= 0 ? world[p] : skel.outerWorld[j]) * m;
+        world[j] = (p >= 0 ? world[p] * skel.outerWorld[j] : skel.outerWorld[j]) * m;
         // 3. Bone-Matrix: erst in den Joint-Raum (inverseBind), dann dahin, wo der Joint jetzt ist
         out[j] = world[j] * skel.inverseBind[j];
     }
@@ -76,9 +76,9 @@ void Animator::setData(const AnimData* d){
 bool Animator::play(int index, bool loop, float speed){
     if(!data || index < 0 || index >= (int)data->clips.size()) return false;
     clipIndex = index;
-    t = 0.0f;
     loops = loop;
     speedFactor = speed;
+    t = (!loop && speed < 0.0f) ? duration() : 0.0f;       // rueckwaerts ohne Loop: am Ende anfangen
     evaluate();
     return true;
 }
@@ -102,7 +102,8 @@ float Animator::duration() const{
 
 
 bool Animator::finished() const{
-    return clipIndex >= 0 && !loops && t >= duration();
+    if(clipIndex < 0 || loops) return false;
+    return speedFactor < 0.0f ? t <= 0.0f : t >= duration();
 }
 
 

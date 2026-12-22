@@ -23,27 +23,23 @@ src/assets/    model, skinmodel    glTF (.glb/.gltf) laden; skinmodel = mit Skel
 src/anim/      skeleton, animator  Skelett-Daten, Clips, Animator (reine Rechnung, ohne GPU)
 src/audio/     sound, audio        Sounds laden (.wav/.ogg), abspielen und mischen
 src/net/       net, bytes          Netzwerk (ENet, UDP): Transport, ByteWriter/ByteReader. Optional: -DENGINE_NET=OFF
-gamelib/       gui                 Hilfs-Library fuers SPIEL (GUI, spaeter Kollision, Lichtverwaltung)
 examples/      *.cpp               kleine Demos (camdemo, modeldemo, skeldemo, matrix, ...)
 tests/         anim_test.cpp       Test fuer Skelett/Animator/Loader (Fenster + GPU noetig)
 tools/         *.py                Generatoren fuer Testdaten (figur.glb, skin.glb, Audio)
 shaders/ assets/
 ```
 
-**Trennung Engine / gamelib (wichtig):**
-- **Engine** = alles, was in GPU-Pipeline, Shader, Vertex-Format, Fenster/SDL oder Audio-Geraet greift.
-- **gamelib** = Bausteine, die nur die Engine-Funktionen benutzen (z.B. `Gui` malt ueber `Draw2D`, bekommt nur Zahlen).
-  Geplant: Kollision, Lichtverwaltung. Die gamelib haengt von der Engine ab, **nie umgekehrt**.
+**Engine-Regeln:**
 - Die Engine gibt **keine Steuerung vor**: keine Tasten, kein "W = vorwaerts" in `src/`. Das steht nur in `examples/` bzw. im Spiel.
   Die `Camera` bekommt nur Zahlen (`look(dx,dy)`, `move(fwd,side,lift,dt)`).
-- Netzwerk: die Engine hat nur den **Transport** (`Net`, ENet). Das Spiel-Protokoll (was synchronisiert wird, Vorhersage, Lobby) gehoert in die gamelib bzw. das Spiel.
+- Netzwerk: die Engine hat nur den **Transport** (`Net`, ENet). Das Spiel-Protokoll (was synchronisiert wird, Vorhersage, Lobby) gehoert ins Spiel.
 - Physik (Jolt), Dear ImGui und der Editor kommen spaeter, der Editor zuletzt.
 
 ## Frame-Ablauf (Reihenfolge ist Pflicht)
 
 ```
 Mainloop::run([&](float dt, const Input& in){
-    ui.begin(w, h);   gui.begin(mx, my, down);   ...Widgets...     // 2D nur SAMMELN
+    ui.begin(w, h);     // 2D nur SAMMELN
     audio.update();                                                 // jeden Frame
     gpu.colcoms();            // Command Buffer holen
     gpu.getPic();             // Swapchain-Bild + Depth Buffer (bei Resize neu)
@@ -70,7 +66,6 @@ Mainloop::run([&](float dt, const Input& in){
 - `Draw2D`: `rect`, `rectOutline`, `image`, `imageRegion`, `text` (nur ASCII), Pixel-Koordinaten, (0,0) oben links.
 - `Audio`: `start`, `update`, `play(sound,vol,pitch,loop)`, `playMusic`, `stop*`, Master/SFX/Musik-Lautstaerke, max. 32 Stimmen.
 - `Net`: `startServer`/`startClient`+`connect`, jeden Frame `while(net.poll(ev))`, `send(peer,channel,writer,reliable)`, `broadcast`. Pakete mit `ByteWriter`/`ByteReader` (immer `ok()` pruefen, Eingaben von aussen nie blind vertrauen).
-- `gamelib/Gui`: Immediate Mode: `begin`, `panel`, `label`, `button`, `checkbox`, `slider`. Widgets jeden Frame in gleicher Reihenfolge.
 
 ## Regeln, die leicht kaputtgehen
 
@@ -80,7 +75,7 @@ Mainloop::run([&](float dt, const Input& in){
   muessen beim Shader-Erzeugen stimmen, sonst Vulkan-Validation-Fehler.
 - Koordinaten: glTF und Engine rechtshaendig, Y oben, UV (0,0) oben links: **nichts umdrehen**. Textur-Pfade sind relativ zur .exe (`SDL_GetBasePath()`).
 - Ninja baut kopierte Dateien mit altem Zeitstempel nicht neu: bei seltsamen Linker-Fehlern `.obj` und `libengine.a` loeschen.
-- Ein Sound darf nicht freigegeben werden, solange er laeuft. `Gui`/Widgets: nur Zahlen rein, kein SDL.
+- Ein Sound darf nicht freigegeben werden, solange er laeuft.
 
 ## So arbeitest du
 
@@ -94,6 +89,6 @@ Mainloop::run([&](float dt, const Input& in){
 
 ## Roadmap-Stand
 
-Core fertig: Fenster, Mainloop+Input, GPU, Matrizen, Mesh, Depth Buffer, Kamera, Texturen, Transform/Object/Formen, glTF, 2D+Text, Audio, Netzwerk-Transport (ENet) (+ GUI in der gamelib).
-Offen (Reihenfolge): Licht und Normalen (Engine: ein Richtungslicht + Umgebungslicht im Shader; Lichtverwaltung spaeter in der gamelib),
-`Uint32`-Indices, mehrere Materialien pro Modell, TTF-Schrift, Gamepad, Fullscreen/Vsync; danach Dear ImGui, Physik (Jolt), Spiel + gamelib (Kollision), Editor zuletzt.
+Core fertig: Fenster, Mainloop+Input, GPU, Matrizen, Mesh, Depth Buffer, Kamera, Texturen, Transform/Object/Formen, glTF, 2D+Text, Audio, Netzwerk-Transport (ENet).
+Offen (Reihenfolge): Licht und Normalen (Engine: ein Richtungslicht + Umgebungslicht im Shader; Lichtverwaltung spaeter im Spiel),
+`Uint32`-Indices, mehrere Materialien pro Modell, TTF-Schrift, Gamepad, Fullscreen/Vsync; danach Dear ImGui, Physik (Jolt), Spiel (Kollision), Editor zuletzt.

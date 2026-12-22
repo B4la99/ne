@@ -32,7 +32,7 @@ struct Skeleton{
     std::vector<int> parent;                // Index des Eltern-Joints, -1 = Wurzel
     std::vector<JointTRS> bind;             // Ruhepose, relativ zum Eltern-Joint
     std::vector<glm::mat4> inverseBind;     // Inverse-Bind-Matrix pro Joint
-    std::vector<glm::mat4> outerWorld;      // nur fuer Wurzeln: Welt-Matrix des Nodes ueber dem Skelett (sonst Einheit)
+    std::vector<glm::mat4> outerWorld;      // Nodes ohne Joint zwischen Joint und Eltern-Joint (bei Wurzeln: alles darueber), sonst Einheit
     std::vector<int> order;                 // Berechnungsreihenfolge: Eltern kommen immer VOR ihren Kindern
 
     int jointCount() const { return (int)parent.size(); }

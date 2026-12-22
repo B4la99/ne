@@ -56,6 +56,12 @@ static void testMath(){
     Animator::evaluate(sk, &clip, 9.0f, out);
     check(nearV(apply(out[0], glm::vec3(1, 0, 0)), glm::vec3(-1, 0, 0)), "nach dem letzten Keyframe: Randwert (180 Grad)");
 
+    // Node ohne Joint zwischen Eltern und Kind: er zaehlt mit und das Kind folgt trotzdem
+    Skeleton gap = sk;
+    gap.outerWorld[1] = glm::translate(glm::mat4(1.0f), glm::vec3(1, 0, 0));
+    Animator::evaluate(gap, &clip, 0.5f, out);
+    check(nearV(apply(out[1], glm::vec3(0, 1, 0)), glm::vec3(-1, 1, 0)), "Zwischen-Node: Kind folgt dem Eltern-Joint");
+
     // Step: springt erst bei der naechsten Zeit
     clip.channels[0].interp = Interp::Step;
     Animator::evaluate(sk, &clip, 0.99f, out);
@@ -79,7 +85,9 @@ static void testMath(){
 // ---- Teil 2: Loader mit assets/skin.glb ----
 static void testLoader(SDL_GPUDevice* dev, SkinnedModel& model){
 
-    check(model.load(dev, "assets/skin.glb"), "skin.glb laden");
+    bool loaded = model.load(dev, "assets/skin.glb");
+    check(loaded, "skin.glb laden");
+    if(!loaded) return;                     // sonst greifen die Pruefungen unten ins Leere
     const AnimData& ad = model.anim();
     const Skeleton& sk = ad.skeleton;
 
@@ -158,6 +166,10 @@ static void testLoader(SDL_GPUDevice* dev, SkinnedModel& model){
     check(near(a.time(), 2.0f) && a.finished(), "ohne Loop: bleibt am Ende stehen, finished()");
     a.setTime(-3.0f);
     check(near(a.time(), 0.0f), "ohne Loop: setTime unter 0 bleibt bei 0");
+
+    check(a.play("bend", false, -1.0f) && near(a.time(), 2.0f) && !a.finished(), "rueckwaerts ohne Loop: startet am Ende");
+    a.update(5.0f);
+    check(near(a.time(), 0.0f) && a.finished(), "rueckwaerts ohne Loop: fertig bei 0");
 
     check(a.play("snap", true, 2.0f), "mit speed 2 starten");
     a.update(0.25f);

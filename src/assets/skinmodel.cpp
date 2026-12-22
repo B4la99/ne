@@ -13,6 +13,8 @@ static JointTRS decompose(const glm::mat4& m){
     j.t = glm::vec3(m[3]);
     glm::vec3 c0(m[0]), c1(m[1]), c2(m[2]);
     j.s = glm::vec3(glm::length(c0), glm::length(c1), glm::length(c2));
+    // Gespiegelt (Determinante < 0): length() ist immer positiv, also das Vorzeichen in x merken
+    if(glm::determinant(glm::mat3(m)) < 0.0f) j.s.x = -j.s.x;
     if(j.s.x != 0.0f) c0 /= j.s.x;
     if(j.s.y != 0.0f) c1 /= j.s.y;
     if(j.s.z != 0.0f) c2 /= j.s.z;
@@ -57,16 +59,16 @@ static bool readSkeleton(const cgltf_data* data, const cgltf_skin& skin, Skeleto
         sk.names[j] = node->name ? node->name : "";
         sk.bind[j] = nodeTRS(*node);
 
-        if(node->parent){
-            int p = nodeToJoint[cgltf_node_index(data, node->parent)];
-            sk.parent[j] = p;
-            if(p < 0){
-                // Eltern-Node ist kein Joint: seine Welt-Matrix gehoert vor diese Wurzel
-                float m[16];
-                cgltf_node_transform_world(node->parent, m);
-                sk.outerWorld[j] = glm::make_mat4(m);
-            }
+        // Nach oben bis zum naechsten Joint laufen. Nodes dazwischen, die keine Joints sind, bewegen sich nicht:
+        // ihre Matrizen werden gesammelt (outerWorld), damit die Kette nicht abreisst.
+        const cgltf_node* up = node->parent;
+        while(up && nodeToJoint[cgltf_node_index(data, up)] < 0){
+            float m[16];
+            cgltf_node_transform_local(up, m);
+            sk.outerWorld[j] = glm::make_mat4(m) * sk.outerWorld[j];
+            up = up->parent;
         }
+        if(up) sk.parent[j] = nodeToJoint[cgltf_node_index(data, up)];
     }
 
     // Inverse-Bind-Matrizen. Fehlen sie in der Datei, sind sie laut glTF Einheitsmatrizen.

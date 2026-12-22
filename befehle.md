@@ -29,7 +29,6 @@ Namensregel in SDL: `SDL_Create...` erzeugt etwas, `SDL_Release...` / `SDL_Destr
 | Typisches `main` und Reihenfolgen | wie alles zusammenpasst | A10 |
 | `Model` | glTF-Modelle laden | Kapitel 10 |
 | `Draw2D` | 2D, Bilder, Text | Kapitel 11 |
-| `Gui` (gamelib) | Buttons, Slider, Panels | Kapitel 11b |
 | `Sound`, `Audio` | Töne | Kapitel 12 |
 | `Net`, `ByteWriter`, `ByteReader` | Netzwerk (ENet) | Kapitel 12b |
 | `Skeleton`, `Animator`, `SkinnedModel`, `SkinnedMesh` | Skelett-Animation (Skinning) | Kapitel 13 |
@@ -612,42 +611,6 @@ gpu.endPass(); gpu.subGpu();
 
 ---
 
-## 11b. GUI ✅  (`gamelib/gui.cpp`) – gehört zur **gamelib**, nicht zur Engine
-
-**Idee:** Immediate-Mode-GUI. Keine Objekte speichern: du rufst jeden Frame die Widgets auf, sie malen sich über `Draw2D` und sagen sofort, ob geklickt wurde. Das GUI kennt nur Zahlen (Mausposition, Taste), nicht `Input`/SDL.
-
-```cpp
-Gui gui(ui);                                           // einmal, ui = Draw2D
-gui.begin(input.mousePosX(), input.mousePosY(), input.mouseDown(SDL_BUTTON_LEFT));   // jeden Frame zuerst
-gui.panel("Titel", 20, 20, 280, 360);                  // Fenster, Widgets darunter stehen untereinander
-gui.label("Text");
-if (gui.button("Los")) { ... }                         // true im Klick-Frame
-gui.checkbox("An", an);                                // an = bool-Variable
-gui.slider("Tempo", tempo, 0.0f, 5.0f);                // tempo = float-Variable
-```
-
-| Befehl | Variablen | Warum / was |
-|---|---|---|
-| `Gui gui(ui)` | `draw` = Referenz auf `Draw2D` | malt über ui. `ui` muss länger leben als `gui` |
-| `gui.begin(mx, my, down)` | `mx,my` = Maus in Pixeln, `down` = linke Taste | pro Frame vor allen Widgets. Merkt `prevDown`, setzt `idCounter = 0`, `overGui = false` |
-| `gui.panel(title, x, y, w, h)` | `px,py,pw` = Panel, `cy` = nächste freie Zeile | Hintergrund (durchsichtig), Titelleiste, Rand. Danach beginnen die Zeilen |
-| `gui.label(text)` | | Text in einer Zeile |
-| `gui.button(text)` | `id`, `active`, `hover` | **Klick** = Taste geht auf dem Button runter (`active = id`) und wird auf ihm wieder losgelassen. Gibt true im Loslass-Frame |
-| `gui.checkbox(text, value)` | `value` = deine bool-Variable | schaltet `value` um, gibt true wenn geändert |
-| `gui.slider(text, value, minV, maxV)` | `value` = deine float-Variable | solange festgehalten: Maus-x -> 0..1 -> Wertebereich. true wenn geändert |
-| `gui.space(px)` | | Abstand |
-| `gui.mouseOver()` | `overGui` | true, wenn die Maus über einem Panel ist (z.B. damit das Spiel dann nicht schießt). Gilt nach `panel()` |
-
-**Regeln:**
-- Widgets **jeden Frame in derselben Reihenfolge** aufrufen (die Nummer `id` kommt aus der Reihenfolge).
-- Farben und Maße stehen oben in `gui.cpp` und `gui.hpp` (`PAD`, `ROW`, `GAP`, `C_BTN` ...), dort änderst du den Look.
-- Sehr kurze Klicks (kürzer als ein Frame) können verloren gehen, weil der Mausstand einmal pro Frame gelesen wird. Bei normalem Klicken kein Problem.
-- Die Maus muss frei sein (nicht von der Kamera gefangen), sonst bekommt das GUI `down = false`.
-
-### Example `examples/guidemo.cpp`
-
-3D-Szene (Figuren) mit einem Einstellungs-Panel: FPS, Checkbox (Figuren drehen), Slider (Tempo, FOV), Checkbox (Fadenkreuz), Button (Kamera zurück), Button (Beenden). Dazu HUD-Text, zwei Sprites oben rechts (`image` und `imageRegion` mit Alpha) und ein Fadenkreuz. **TAB** = Maus fangen/freigeben, Kamera wie in `camdemo`.
-
 ## 12. Audio ✅  (`audio/sound.cpp`, `audio/audio.cpp`, `audio/vorbis_impl.c`)
 
 **Idee:** `Sound` = ein fertig entpackter Klang im RAM (nur Daten). `Audio` = spielt Sounds ab und mischt beliebig viele gleichzeitig ("Stimmen"). Dazu nutzt jede Stimme einen eigenen `SDL_AudioStream`, alle sind an **ein** Audio-Gerät gebunden, SDL mischt sie. Es gibt keinen eigenen Audio-Thread und keine Callbacks: du rufst nur jeden Frame `audio.update()`.
@@ -704,15 +667,11 @@ Intern: `.wav` -> `SDL_LoadWAV(path, &spec, &data, &length)` (SDL liest alle gä
 
 `python tools/make_test_audio.py` (braucht `pip install numpy`, `ffmpeg` optional) schreibt in `assets/`: `beep.wav` (44100 Hz mono), `click.wav` (22050 Hz mono, testet die Umrechnung), `music.wav` (8 s Stereo-Arpeggio, nahtlos) und `music.ogg` (dasselbe als OGG, testet den Loader).
 
-### Example `examples/audiodemo.cpp`
-
-Panel mit Schiebereglern (Master, Effekte, Musik), Buttons und Tasten: **1** Beep, **2** Klick, **3** Beep mit zufälliger Höhe, **M** Musik an/aus, **S** alles stoppen. Zeigt die Zahl der Stimmen. Andere Musikdatei testen: `audiodemo.exe assets/music.wav`.
-
 ## 12b. Netzwerk ✅  (`net/net.cpp`, `net/bytes.hpp`)  – optional, mit ENet
 
-**Idee:** Netzwerk über **UDP** mit der Library **ENet** (v1.3.18, per FetchContent). ENet bringt mit: Verbindungsaufbau, Ping, Timeout, Pakete **zuverlässig** (kommen an, richtige Reihenfolge) oder **unzuverlässig** (schnell, dürfen verloren gehen), mehrere Kanäle, große Pakete werden automatisch zerlegt. Die Engine liefert nur den **Transport**. Was synchronisiert wird (Protokoll, Vorhersage, Lobby) macht das Spiel bzw. die gamelib.
+**Idee:** Netzwerk über **UDP** mit der Library **ENet** (v1.3.18, per FetchContent). ENet bringt mit: Verbindungsaufbau, Ping, Timeout, Pakete **zuverlässig** (kommen an, richtige Reihenfolge) oder **unzuverlässig** (schnell, dürfen verloren gehen), mehrere Kanäle, große Pakete werden automatisch zerlegt. Die Engine liefert nur den **Transport**. Was synchronisiert wird (Protokoll, Vorhersage, Lobby) macht das Spiel.
 
-Abschaltbar: `cmake -DENGINE_NET=OFF ...` (dann wird ENet nicht geladen, `netdemo` und `net.cpp` fehlen). Mit `ON` ist `ENGINE_NET=1` definiert. Unter Windows linkt ENet `ws2_32` und `winmm` selbst.
+Abschaltbar: `cmake -DENGINE_NET=OFF ...` (dann wird ENet nicht geladen, `net.cpp` fehlt). Mit `ON` ist `ENGINE_NET=1` definiert. Unter Windows linkt ENet `ws2_32` und `winmm` selbst.
 
 ### Die Klasse `Net` (`net.hpp`)
 
@@ -809,15 +768,6 @@ net.send(Net::SERVER, 1, w, false);            // Client -> Server, schnell
 - Peer-IDs werden wiederverwendet: wer weggeht, dessen Daten sofort löschen (`Disconnected` abwarten), sonst erbt der Neue sie.
 - IPv6, Verschlüsselung, NAT-Durchdringung, Lobby/Server-Suche gibt es nicht.
 
-### Example `examples/netdemo.cpp`
-
-```
-netdemo.exe server [port]                    Server (Standard 7777)
-netdemo.exe client [host] [port] [auto]      Client (Standard 127.0.0.1:7777)
-```
-
-Jeder Client steuert ein Quadrat mit **WASD** (die Tasten stehen im Example, nicht in der Engine), `auto` lässt es im Kreis laufen. Der Server sammelt alle Positionen und verteilt sie, jeder sieht alle Quadrate. Protokoll: Kanal 0 zuverlässig für die Anmeldung (`WELCOME` mit deiner ID), Kanal 1 unzuverlässig für Positionen (`POS` Client -> Server 30x pro Sekunde, `STATE` Server -> alle 20x pro Sekunde). Fremde Quadrate gleiten weich zur Zielposition. Zum Testen auf einem Rechner: ein Fenster `server`, zwei Fenster `client`. Im LAN: auf dem Client die IP des Servers angeben.
-
 ## 13. Skelett-Animation ✅  (`anim/`, `render/skinmesh.*`, `assets/skinmodel.*`, `shaders/skin.vert`, `gpu.cpp`)
 
 **Idee:** Ein Mesh hängt an einem Skelett aus Joints (Knochen-Gelenken). Jede Ecke gehört zu bis zu 4 Joints mit Gewichten (Summe 1). Der **Animator** rechnet pro Frame aus "Clip + Zeit" eine Matrix pro Joint (Bone-Matrix). Der **Skinning-Shader** mischt die 4 Matrizen einer Ecke nach Gewicht und bewegt die Ecke damit.
@@ -839,7 +789,7 @@ Jeder Client steuert ein Quadrat mit **WASD** (die Tasten stehen im Example, nic
 | `JointTRS` | `t` (vec3), `r` (quat, glm: w,x,y,z), `s` (vec3) | Position, Drehung, Größe eines Joints relativ zum Eltern-Joint |
 | `Skeleton` | `names`, `parent` (-1 = Wurzel), `bind` (Ruhepose), `inverseBind`, `outerWorld`, `order` | alle Vektoren: ein Eintrag pro Joint, **Index = Platz in der Skin** (den auch die Vertices benutzen) |
 | `Skeleton::order` | | Berechnungsreihenfolge, **Eltern vor Kindern** (glTF erlaubt jede Joint-Reihenfolge, der Loader sortiert) |
-| `Skeleton::outerWorld` | nur für Wurzeln | Welt-Matrix des Nodes über dem Skelett (z.B. "Armature"), wird vor die Wurzel gerechnet |
+| `Skeleton::outerWorld` | Nodes ohne Joint | Matrizen der Nodes zwischen Joint und Eltern-Joint, bei Wurzeln alles darüber (z.B. "Armature") |
 | `Skeleton::inverseBind` | | macht aus einem Mesh-Punkt (Bind-Pose) einen Punkt im Joint-Raum |
 | `Channel` | `joint`, `path` (`Translation`/`Rotation`/`Scale`), `interp` (`Step`/`Linear`), `times[]`, `values[]` (vec4) | Keyframes EINER Eigenschaft EINES Joints. Rotation: xyzw (glTF-Reihenfolge) |
 | `Clip` | `name`, `duration` (= letzte Keyframe-Zeit), `channels` | eine Animation |
@@ -855,12 +805,12 @@ Jeder Client steuert ein Quadrat mit **WASD** (die Tasten stehen im Example, nic
 | `a.stop()` | | kein Clip, Bind-Pose |
 | `a.evaluate()` | `boneMatrices` | Matrizen neu rechnen (machen play/update/setTime schon) |
 | `a.bones()` | `boneMatrices` | pro Joint `JointWelt * InverseBind`, gleiche Reihenfolge wie die Joints im Mesh |
-| `a.clip()`, `time()`, `speed()`, `looping()`, `duration()`, `finished()` | | Zustand lesen. `finished()` nur ohne Loop |
+| `a.clip()`, `time()`, `speed()`, `looping()`, `duration()`, `finished()` | | Zustand lesen. `finished()` nur ohne Loop (rückwärts: fertig bei 0, `play` startet dann am Ende) |
 | `Animator::evaluate(skel, clip, t, out)` | `clip == nullptr` → Bind-Pose | die Rechnung selbst, `static` |
 
 **Was `evaluate` rechnet (pro Joint):**
 1. Lokale Pose = Ruhepose (`bind`), darüber die Channels: Keyframe-Paar suchen (`std::upper_bound` auf `times`), `a = (t - t0) / (t1 - t0)`. Rotation: `slerp` + `normalize` (kürzester Weg, auch bei `q` und `-q`). Position/Größe: `mix`. `Step`: Wert des linken Keyframes. Vor dem ersten / nach dem letzten Keyframe: Randwert.
-2. Lokale Matrix `T * R * S`, Welt = `ElternWelt * lokal` (Wurzel: `outerWorld * lokal`), in `order`.
+2. Lokale Matrix `T * R * S`, Welt = `ElternWelt * outerWorld * lokal` (Wurzel: `outerWorld * lokal`), in `order`.
 3. Bone-Matrix = `Welt * inverseBind`.
 
 ### `SkinVertex`, `SkinnedMesh` (`render/skinmesh.*`)
