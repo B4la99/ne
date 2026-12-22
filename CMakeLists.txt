@@ -47,7 +47,10 @@ add_library(engine STATIC
     src/render/texture.cpp
     src/render/shapes.cpp
     src/render/draw2d.cpp
+    src/render/skinmesh.cpp
+    src/anim/animator.cpp
     src/assets/model.cpp
+    src/assets/skinmodel.cpp
     src/audio/sound.cpp
     src/audio/audio.cpp
     src/audio/vorbis_impl.c)
@@ -76,7 +79,7 @@ endif()
 find_program(GLSLC glslc REQUIRED)
 set(ENGINE_SHADER_DIR ${CMAKE_CURRENT_BINARY_DIR}/shaders)
 set(SPV_FILES)
-foreach(SHADER basic.vert basic.frag ui.vert ui.frag)
+foreach(SHADER basic.vert basic.frag skin.vert ui.vert ui.frag)
     set(SPV ${ENGINE_SHADER_DIR}/${SHADER}.spv)
     add_custom_command(OUTPUT ${SPV}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${ENGINE_SHADER_DIR}
@@ -108,7 +111,7 @@ if(ENGINE_BUILD_EXAMPLES)
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             ${CMAKE_CURRENT_SOURCE_DIR}/assets ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets)
 
-    set(EXAMPLES matrix camdemo modeldemo)
+    set(EXAMPLES matrix camdemo modeldemo skeldemo)
     foreach(E ${EXAMPLES})
         set(NAME ${E})
         add_executable(${NAME} examples/${NAME}.cpp)
@@ -116,4 +119,10 @@ if(ENGINE_BUILD_EXAMPLES)
         engine_setup(${NAME})
         add_dependencies(${NAME} assets)
     endforeach()
+
+    # Test (braucht Fenster + GPU, wie die Examples): Skelett, Animator, SkinnedModel-Loader
+    add_executable(anim_test tests/anim_test.cpp)
+    target_link_libraries(anim_test PRIVATE engine)
+    engine_setup(anim_test)
+    add_dependencies(anim_test assets)
 endif()

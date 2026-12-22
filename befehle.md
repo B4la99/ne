@@ -32,6 +32,7 @@ Namensregel in SDL: `SDL_Create...` erzeugt etwas, `SDL_Release...` / `SDL_Destr
 | `Gui` (gamelib) | Buttons, Slider, Panels | Kapitel 11b |
 | `Sound`, `Audio` | Töne | Kapitel 12 |
 | `Net`, `ByteWriter`, `ByteReader` | Netzwerk (ENet) | Kapitel 12b |
+| `Skeleton`, `Animator`, `SkinnedModel`, `SkinnedMesh` | Skelett-Animation (Skinning) | Kapitel 13 |
 
 ---
 
@@ -816,6 +817,97 @@ netdemo.exe client [host] [port] [auto]      Client (Standard 127.0.0.1:7777)
 ```
 
 Jeder Client steuert ein Quadrat mit **WASD** (die Tasten stehen im Example, nicht in der Engine), `auto` lässt es im Kreis laufen. Der Server sammelt alle Positionen und verteilt sie, jeder sieht alle Quadrate. Protokoll: Kanal 0 zuverlässig für die Anmeldung (`WELCOME` mit deiner ID), Kanal 1 unzuverlässig für Positionen (`POS` Client -> Server 30x pro Sekunde, `STATE` Server -> alle 20x pro Sekunde). Fremde Quadrate gleiten weich zur Zielposition. Zum Testen auf einem Rechner: ein Fenster `server`, zwei Fenster `client`. Im LAN: auf dem Client die IP des Servers angeben.
+
+## 13. Skelett-Animation ✅  (`anim/`, `render/skinmesh.*`, `assets/skinmodel.*`, `shaders/skin.vert`, `gpu.cpp`)
+
+**Idee:** Ein Mesh hängt an einem Skelett aus Joints (Knochen-Gelenken). Jede Ecke gehört zu bis zu 4 Joints mit Gewichten (Summe 1). Der **Animator** rechnet pro Frame aus "Clip + Zeit" eine Matrix pro Joint (Bone-Matrix). Der **Skinning-Shader** mischt die 4 Matrizen einer Ecke nach Gewicht und bewegt die Ecke damit.
+
+**Aufteilung (wer was macht):**
+| Teil | Datei | Aufgabe | braucht GPU? |
+|---|---|---|---|
+| Daten | `anim/skeleton.hpp` | `Skeleton`, `Clip`, `Channel`, `AnimData` | nein |
+| Rechnen | `anim/animator.hpp/.cpp` | Zeit, Keyframes suchen, Slerp, Bone-Matrizen | nein |
+| Laden | `assets/skinmodel.hpp/.cpp` | Skelett, Clips, Mesh, Textur aus glTF | ja (Mesh/Textur) |
+| Mesh | `render/skinmesh.hpp/.cpp` | `SkinVertex`, `SkinnedMesh` | ja |
+| Zeichnen | `gpu.cpp`, `shaders/skin.vert` | zweite Pipeline, `Gpu::draw(SkinnedObject, viewProj)` | ja |
+
+**Spielzustand / Client (Logik-Trennung):** Die Pose ist eine reine Funktion von (Clip, Zeit, Skelett). Ein Server oder Spielzustand speichert höchstens "Animation X, Zeit T" (`Animator::clip()`, `time()`, per `play()` und `setTime()` wieder setzen). Die Matrizen (`evaluate()`) werden nur im Client berechnet. `Animator::evaluate(skel, clip, t, out)` ist `static` und braucht kein Fenster.
+
+### Daten (`anim/skeleton.hpp`)
+| Typ | Variablen | Warum / was |
+|---|---|---|
+| `JointTRS` | `t` (vec3), `r` (quat, glm: w,x,y,z), `s` (vec3) | Position, Drehung, Größe eines Joints relativ zum Eltern-Joint |
+| `Skeleton` | `names`, `parent` (-1 = Wurzel), `bind` (Ruhepose), `inverseBind`, `outerWorld`, `order` | alle Vektoren: ein Eintrag pro Joint, **Index = Platz in der Skin** (den auch die Vertices benutzen) |
+| `Skeleton::order` | | Berechnungsreihenfolge, **Eltern vor Kindern** (glTF erlaubt jede Joint-Reihenfolge, der Loader sortiert) |
+| `Skeleton::outerWorld` | nur für Wurzeln | Welt-Matrix des Nodes über dem Skelett (z.B. "Armature"), wird vor die Wurzel gerechnet |
+| `Skeleton::inverseBind` | | macht aus einem Mesh-Punkt (Bind-Pose) einen Punkt im Joint-Raum |
+| `Channel` | `joint`, `path` (`Translation`/`Rotation`/`Scale`), `interp` (`Step`/`Linear`), `times[]`, `values[]` (vec4) | Keyframes EINER Eigenschaft EINES Joints. Rotation: xyzw (glTF-Reihenfolge) |
+| `Clip` | `name`, `duration` (= letzte Keyframe-Zeit), `channels` | eine Animation |
+| `AnimData` | `skeleton`, `clips`, `findClip(name)` (Index oder -1) | alles, was der Loader liefert und der Animator braucht |
+
+### `Animator` (`anim/animator.hpp/.cpp`)
+| Befehl | Variablen | Warum / was |
+|---|---|---|
+| `a.setData(&model.anim())` | `data` (Zeiger, gehört dem Modell) | Skelett + Clips setzen. Danach `bones()` = Bind-Pose. Modell muss länger leben |
+| `a.play(index/name, loop=true, speed=1)` | `clipIndex`, `t` = 0, `loops`, `speedFactor` | Clip starten, Zeit 0, Matrizen neu. `false` bei unbekanntem Clip (nichts ändert sich) |
+| `a.update(dt)` | | `setTime(t + dt * speed)`. **jeden Frame** |
+| `a.setTime(t)` | `t` | Zeit direkt setzen (z.B. vom Server). Loop: `t` wird in 0..Dauer gewickelt (auch negativ). Ohne Loop: auf 0..Dauer begrenzt |
+| `a.stop()` | | kein Clip, Bind-Pose |
+| `a.evaluate()` | `boneMatrices` | Matrizen neu rechnen (machen play/update/setTime schon) |
+| `a.bones()` | `boneMatrices` | pro Joint `JointWelt * InverseBind`, gleiche Reihenfolge wie die Joints im Mesh |
+| `a.clip()`, `time()`, `speed()`, `looping()`, `duration()`, `finished()` | | Zustand lesen. `finished()` nur ohne Loop |
+| `Animator::evaluate(skel, clip, t, out)` | `clip == nullptr` → Bind-Pose | die Rechnung selbst, `static` |
+
+**Was `evaluate` rechnet (pro Joint):**
+1. Lokale Pose = Ruhepose (`bind`), darüber die Channels: Keyframe-Paar suchen (`std::upper_bound` auf `times`), `a = (t - t0) / (t1 - t0)`. Rotation: `slerp` + `normalize` (kürzester Weg, auch bei `q` und `-q`). Position/Größe: `mix`. `Step`: Wert des linken Keyframes. Vor dem ersten / nach dem letzten Keyframe: Randwert.
+2. Lokale Matrix `T * R * S`, Welt = `ElternWelt * lokal` (Wurzel: `outerWorld * lokal`), in `order`.
+3. Bone-Matrix = `Welt * inverseBind`.
+
+### `SkinVertex`, `SkinnedMesh` (`render/skinmesh.*`)
+| Name | Inhalt | Warum / was |
+|---|---|---|
+| `SkinVertex` | wie `Vertex` (x,y,z, r,g,b, u,v) + `Uint8 joints[4]` + `float weights[4]` | `joints[k]` = Joint-Index, `weights[k]` = Stärke. Ungenutzt: Joint 0, Gewicht 0 |
+| `MAX_BONES` | 64 | steht auch in `skin.vert` (`bones[64]`). Beides zusammen ändern |
+| `SkinMeshData` | `vertices`, `indices` (Uint16) | Rohdaten |
+| `mesh.create(dev, data)` | | lehnt Joint-Index >= `MAX_BONES`, leere Daten und zweiten Aufruf ab. Benutzt `Mesh::createRaw` (rohe Bytes hochladen) |
+| `Mesh::createRaw(dev, bytes, size, indices)` | | `Mesh::create` ruft das jetzt auch auf. Für jedes andere Vertex-Format nutzbar |
+
+### `SkinnedModel` (`assets/skinmodel.*`)
+| Befehl | Warum / was |
+|---|---|
+| `m.load(dev, "assets/skin.glb", smooth=false)` | Nimmt die **erste** Skin. Alle Meshes mit dieser Skin werden **ein** `SkinnedMesh`. Die Node-Matrix dieser Meshes wird ignoriert (so verlangt es glTF). Liest Joints, Ruhepose (TRS oder `matrix`), Inverse-Bind-Matrizen (fehlen sie: Einheitsmatrizen), alle Animationen. Channels, die keinen Joint der Skin bewegen (oder Morph Weights), werden übersprungen und gezählt im Log |
+| `m.mesh()`, `m.texture()` | für `SkinnedObject` (`texture()` = nullptr ohne Textur) |
+| `m.anim()` | `AnimData` für `Animator::setData` |
+| Fehler (`false` + Log) | keine Skin, mehr als 64 Joints, Joint-Index außerhalb, fehlende JOINTS_0/WEIGHTS_0, mehr als 65535 Vertices, Schleife in der Hierarchie |
+| Grenzen | max. 4 Joints pro Ecke, `LINEAR` und `STEP`; `CUBICSPLINE` wird wie `LINEAR` behandelt (Tangenten ignoriert, steht im Log). Gewichte werden auf Summe 1 normiert (alle 0 = Joint 0) |
+
+### Zeichnen
+| Befehl | Variablen | Warum / was |
+|---|---|---|
+| `SkinnedObject` | `mesh`, `texture` (nullptr = weiß), `bones` (Zeiger auf `Animator::bones()`, nullptr = Bind-Pose), `transform` | wie `Object`, besitzt nichts |
+| `gpu.draw(skinnedObj, viewProj)` | | zwischen `beginPass` und `endPass`, mischbar mit `draw(Object, ...)` in beliebiger Reihenfolge (`usePipeline` bindet nur bei Wechsel neu). Schickt Uniform Slot 0 = `mvp`, Slot 1 = 64 Bone-Matrizen (4096 Bytes, fehlende = Einheitsmatrix) |
+| `Gpu::createSkinPipeline()` | `skinPipeline` | zweite Pipeline: wie die erste (Depth, Culling, `basic.frag`), aber `skin.vert` (2 Uniforms) und `SkinVertex` (5 Attribute, Joints als `UBYTE4` = `uvec4`) |
+| `Gpu::buildPipeline(...)` | | baut beide Pipelines (gemeinsamer Code) |
+
+**`skin.vert`:** `skin = w.x*bones[j.x] + w.y*bones[j.y] + w.z*bones[j.z] + w.w*bones[j.w]; gl_Position = mvp * skin * vec4(pos, 1);` Uniforms: `set=1 binding=0` = `mvp`, `set=1 binding=1` = `bones[64]`.
+
+**Benutzung:**
+```cpp
+SkinnedModel model;  model.load(gpu.getDevice(), "assets/skin.glb");   // NACH Gpu anlegen
+Animator anim;       anim.setData(&model.anim());  anim.play("bend");
+SkinnedObject o;     o.mesh = model.mesh();  o.texture = model.texture();  o.bones = &anim.bones();
+// jeden Frame:
+anim.update(dt);
+gpu.draw(o, viewProj);                 // zwischen beginPass und endPass
+```
+Viele Figuren mit demselben Modell: ein `SkinnedModel`, pro Figur ein `Animator` und ein `SkinnedObject`.
+
+**Testdaten und Tests:**
+- `python tools/make_test_skin_glb.py` erzeugt `assets/skin.glb` (Säule mit 3 Joints, absichtlich vertauschte Joint-Reihenfolge, Node über der Wurzel, Mesh-Node bei z = 5 der ignoriert werden muss, Clips "bend" (LINEAR) und "snap" (STEP)).
+- `tests/anim_test.cpp` (Ziel `anim_test`, Fenster + GPU nötig): Mathe (Slerp, Step, Randwerte, kaputte Channels), Loader (Joints, Eltern, `order`, Inverse-Bind, Clips), Pose von Hand gerechnet, Animator (Loop, Ende, negative Zeit, Speed, Stop), Fehlerfälle. Ausgabe "N bestanden, M fehlgeschlagen", Exit-Code 0 = gut.
+- `examples/skeldemo.cpp`: drei Säulen, ein Modell, drei Animatoren. `1`/`2` = Clip, `P` = Pause.
+
+---
 
 ## Muster, die sich wiederholen
 

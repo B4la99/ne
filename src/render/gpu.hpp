@@ -29,6 +29,7 @@ public:
     void draw(const Mesh& mesh, const glm::mat4& mvp);                          // 4. ein Objekt ohne Textur (weiss)
     void draw(const Mesh& mesh, const Texture& tex, const glm::mat4& mvp);      // 4. ein Objekt mit Textur, beliebig oft
     void draw(const Object& obj, const glm::mat4& viewProj);                    // 4. ein Object: Matrix baut Gpu selbst
+    void draw(const SkinnedObject& obj, const glm::mat4& viewProj);             // 4. ein Object mit Skelett (Bone-Matrizen aus obj.bones)
     void endPass();                       // 5. Render Pass beenden
     bool subGpu();                        // 6. abschicken
 
@@ -42,11 +43,19 @@ public:
 
 private:
     bool createPipeline();                // braucht nur start()
+    bool createSkinPipeline();            // zweite Pipeline fuer Meshes mit Skelett
+    // Baut eine Pipeline mit dem Fragment Shader basic.frag. vertFile/uniforms = Vertex Shader,
+    // pitch/attrs = wie ein Vertex im Buffer aussieht. Fuer beide Pipelines gleich: Depth Test, Culling.
+    SDL_GPUGraphicsPipeline* buildPipeline(const char* vertFile, Uint32 vertUniforms, Uint32 pitch,
+                                           const SDL_GPUVertexAttribute* attrs, Uint32 numAttrs);
+    void usePipeline(SDL_GPUGraphicsPipeline* p);   // bindet p nur, wenn nicht schon aktiv
     bool createDepth(Uint32 w, Uint32 h); // neuer Depth Buffer (Start und Fenster-Resize)
 
     SDL_Window* window = nullptr;                 // gehört main, nicht uns
     SDL_GPUDevice* device = nullptr;              // die Grafikkarte
     SDL_GPUGraphicsPipeline* pipeline = nullptr;  // Shader + Einstellungen
+    SDL_GPUGraphicsPipeline* skinPipeline = nullptr;  // dasselbe mit Skinning-Vertex-Shader (skin.vert)
+    SDL_GPUGraphicsPipeline* activePipeline = nullptr;  // welche gerade im Render Pass gebunden ist
     SDL_GPUCommandBuffer* cmd = nullptr;          // Befehlsliste eines Frames
     SDL_GPUTexture* screen = nullptr;             // Bild eines Frames
     SDL_GPURenderPass* pass = nullptr;            // laeuft nur zwischen beginPass und endPass

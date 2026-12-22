@@ -11,7 +11,11 @@
 #include "render/object.hpp"
 #include "render/shapes.hpp"
 #include "render/draw2d.hpp"
+#include "render/skinmesh.hpp"
+#include "anim/skeleton.hpp"
+#include "anim/animator.hpp"
 #include "assets/model.hpp"
+#include "assets/skinmodel.hpp"
 #include "audio/sound.hpp"
 #include "audio/audio.hpp"
 #ifdef ENGINE_NET       // nur wenn die Engine mit Netzwerk gebaut wurde (-DENGINE_NET=ON)

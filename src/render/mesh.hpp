@@ -32,6 +32,10 @@ class Mesh{
         // Dasselbe mit fertigen Daten, z.B. create(dev, cubeData())
         bool create(SDL_GPUDevice* dev, const MeshData& data);
 
+        // Fuer andere Vertex-Formate (z.B. SkinVertex): rohe Bytes + Indices hochladen.
+        // vertexData/vertexBytes = die Ecken so, wie die Pipeline sie lesen soll.
+        bool createRaw(SDL_GPUDevice* dev, const void* vertexData, Uint32 vertexBytes, const std::vector<Uint16>& indices);
+
         // Pro Frame: im Render Pass zeichnen
         void draw(SDL_GPURenderPass* pass) const;
 

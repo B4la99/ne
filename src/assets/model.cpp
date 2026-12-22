@@ -1,4 +1,5 @@
 #include "assets/model.hpp"
+#include "assets/gltf_texture.hpp"
 #include <string>
 #include <glm/glm.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -71,6 +72,36 @@ static bool readPrimitive(const cgltf_primitive& prim, const glm::mat4& world, M
 }
 
 
+// Textur aus einer glTF-Datei: erstes Material mit Basisfarben-Textur (Beschreibung in gltf_texture.hpp)
+bool gltfLoadTexture(SDL_GPUDevice* dev, const cgltf_data* data, const char* file, bool smooth, Texture& out){
+
+    const cgltf_image* image = nullptr;
+    for(cgltf_size i = 0; i < data->materials_count && !image; i++){
+        const cgltf_material& mat = data->materials[i];
+        if(mat.has_pbr_metallic_roughness && mat.pbr_metallic_roughness.base_color_texture.texture)
+            image = mat.pbr_metallic_roughness.base_color_texture.texture->image;
+    }
+    if(!image) return false;                        // Modell hat keine Textur: kein Fehler
+
+    bool loaded = false;
+    if(image->buffer_view){
+        // Bild steckt in der Datei (typisch bei .glb): Bytes der PNG/JPG liegen im Buffer
+        const Uint8* bytes = (const Uint8*)image->buffer_view->buffer->data + image->buffer_view->offset;
+        loaded = out.loadFromMemory(dev, bytes, image->buffer_view->size, smooth);
+    }else if(image->uri && SDL_strncmp(image->uri, "data:", 5) != 0){
+        // Bild liegt als eigene Datei neben dem Modell: Pfad relativ zum Modell
+        std::string rel = file;
+        size_t slash = rel.find_last_of("/\\");
+        rel = (slash == std::string::npos ? "" : rel.substr(0, slash + 1));
+        std::string uri = image->uri;
+        cgltf_decode_uri(uri.data());                  // %20 usw. zurueckwandeln
+        loaded = out.load(dev, (rel + uri.c_str()).c_str(), smooth);
+    }
+    if(!loaded) SDL_Log("Modell '%s': Textur nicht geladen, Modell wird ohne Textur gezeigt", file);
+    return loaded;
+}
+
+
 bool Model::load(SDL_GPUDevice* dev, const char* file, bool smooth){
 
     std::string path = std::string(SDL_GetBasePath()) + file;
@@ -112,29 +143,7 @@ bool Model::load(SDL_GPUDevice* dev, const char* file, bool smooth){
     }
 
     // 4. Textur: erstes Material mit Basisfarben-Textur
-    const cgltf_image* image = nullptr;
-    for(cgltf_size i = 0; i < data->materials_count && !image; i++){
-        const cgltf_material& mat = data->materials[i];
-        if(mat.has_pbr_metallic_roughness && mat.pbr_metallic_roughness.base_color_texture.texture)
-            image = mat.pbr_metallic_roughness.base_color_texture.texture->image;
-    }
-
-    if(ok && image){
-        if(image->buffer_view){
-            // Bild steckt in der Datei (typisch bei .glb): Bytes der PNG/JPG liegen im Buffer
-            const Uint8* bytes = (const Uint8*)image->buffer_view->buffer->data + image->buffer_view->offset;
-            hasTexture = texObj.loadFromMemory(dev, bytes, image->buffer_view->size, smooth);
-        }else if(image->uri && SDL_strncmp(image->uri, "data:", 5) != 0){
-            // Bild liegt als eigene Datei neben dem Modell: Pfad relativ zum Modell
-            std::string rel = file;
-            size_t slash = rel.find_last_of("/\\");
-            rel = (slash == std::string::npos ? "" : rel.substr(0, slash + 1));
-            std::string uri = image->uri;
-            cgltf_decode_uri(uri.data());                  // %20 usw. zurueckwandeln
-            hasTexture = texObj.load(dev, (rel + uri.c_str()).c_str(), smooth);
-        }
-        if(!hasTexture) SDL_Log("Modell '%s': Textur nicht geladen, Modell wird ohne Textur gezeigt", path.c_str());
-    }
+    if(ok) hasTexture = gltfLoadTexture(dev, data, file, smooth, texObj);
 
     cgltf_free(data);       // alles Gelesene ist jetzt in md / texObj kopiert
 

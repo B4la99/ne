@@ -10,15 +10,20 @@ Mesh::~Mesh(){
 
 
 bool Mesh::create(SDL_GPUDevice* dev, const std::vector<Vertex>& vertices, const std::vector<Uint16>& indices){
+    return createRaw(dev, vertices.data(), (Uint32)(vertices.size() * sizeof(Vertex)), indices);
+}
+
+
+bool Mesh::createRaw(SDL_GPUDevice* dev, const void* vertexData, Uint32 vertexBytes, const std::vector<Uint16>& indices){
 
     // create() nur einmal, und nicht mit leeren Daten
-    if(device || !dev || vertices.empty() || indices.empty()) return false;
+    if(device || !dev || !vertexData || vertexBytes == 0 || indices.empty()) return false;
 
     device = dev;
     indexCount = (Uint32)indices.size();
 
-    // Groesse in Bytes = Anzahl * Groesse von einem Element
-    Uint32 vSize = (Uint32)(vertices.size() * sizeof(Vertex));
+    // Groesse in Bytes
+    Uint32 vSize = vertexBytes;
     Uint32 iSize = (Uint32)(indices.size() * sizeof(Uint16));
 
     // 1. Die zwei Buffer auf der GPU anlegen
@@ -51,7 +56,7 @@ bool Mesh::create(SDL_GPUDevice* dev, const std::vector<Vertex>& vertices, const
         SDL_ReleaseGPUTransferBuffer(device, transfer);
         return false;
     }
-    SDL_memcpy(data, vertices.data(), vSize);
+    SDL_memcpy(data, vertexData, vSize);
     SDL_memcpy(data + vSize, indices.data(), iSize);
     SDL_UnmapGPUTransferBuffer(device, transfer);
 

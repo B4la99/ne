@@ -18,13 +18,15 @@ Variablen was halten, warum und was sie tut. **Lies danach die betroffenen Datei
 ```
 src/core/      mainloop            Schleife, Zeit (dt), Input pro Frame
 src/platform/  window, input       Fenster und Eingabe (SDL)
-src/render/    gpu, mesh, texture, camera, transform, object, shapes, draw2d
-src/assets/    model               glTF (.glb/.gltf) laden
+src/render/    gpu, mesh, texture, camera, transform, object, shapes, draw2d, skinmesh (SkinVertex, SkinnedMesh)
+src/assets/    model, skinmodel    glTF (.glb/.gltf) laden; skinmodel = mit Skelett und Animationen
+src/anim/      skeleton, animator  Skelett-Daten, Clips, Animator (reine Rechnung, ohne GPU)
 src/audio/     sound, audio        Sounds laden (.wav/.ogg), abspielen und mischen
 src/net/       net, bytes          Netzwerk (ENet, UDP): Transport, ByteWriter/ByteReader. Optional: -DENGINE_NET=OFF
 gamelib/       gui                 Hilfs-Library fuers SPIEL (GUI, spaeter Kollision, Lichtverwaltung)
-examples/      *.cpp               kleine Demos (camdemo, modeldemo, guidemo, audiodemo, netdemo, matrix)
-tools/         *.py                Generatoren fuer Testdaten (figur.glb, Audio)
+examples/      *.cpp               kleine Demos (camdemo, modeldemo, skeldemo, matrix, ...)
+tests/         anim_test.cpp       Test fuer Skelett/Animator/Loader (Fenster + GPU noetig)
+tools/         *.py                Generatoren fuer Testdaten (figur.glb, skin.glb, Audio)
 shaders/ assets/
 ```
 
@@ -62,6 +64,9 @@ Mainloop::run([&](float dt, const Input& in){
   Pipeline: Depth Test LESS, Cull back, CCW = Vorderseite. Vertex = `{x,y,z, r,g,b, u,v}`, Mvp als Vertex-Uniform.
 - `Mesh` (Vertex+Index Buffer, `Uint16`), `Texture` (`load`, `loadFromMemory`, `create`), `Transform` (T*Ry*Rx*Rz*S), `Object` (zeigt nur auf Mesh/Texture),
   `shapes` (`cubeData()`, `quadData()`), `Model` (laedt glTF zu EINEM Mesh + erste Textur).
+- Skelett-Animation: `SkinnedModel::load` (erste Skin + alle Clips), `Animator` (`setData`, `play`, `update(dt)`, `setTime`, `bones()`), `SkinnedObject` + `gpu.draw(skinnedObj, viewProj)`.
+  Zweite Pipeline mit `skin.vert` (Bone-Uniform, `MAX_BONES` 64, max. 4 Joints pro Ecke). Die Pose ist eine reine Funktion von (Clip, Zeit):
+  Spielzustand/Server speichert hoechstens "Animation X, Zeit T", die Matrizen berechnet nur der Client (`Animator::evaluate`, ohne GPU testbar).
 - `Draw2D`: `rect`, `rectOutline`, `image`, `imageRegion`, `text` (nur ASCII), Pixel-Koordinaten, (0,0) oben links.
 - `Audio`: `start`, `update`, `play(sound,vol,pitch,loop)`, `playMusic`, `stop*`, Master/SFX/Musik-Lautstaerke, max. 32 Stimmen.
 - `Net`: `startServer`/`startClient`+`connect`, jeden Frame `while(net.poll(ev))`, `send(peer,channel,writer,reliable)`, `broadcast`. Pakete mit `ByteWriter`/`ByteReader` (immer `ok()` pruefen, Eingaben von aussen nie blind vertrauen).
@@ -70,7 +75,7 @@ Mainloop::run([&](float dt, const Input& in){
 ## Regeln, die leicht kaputtgehen
 
 - **Zerstoerungsreihenfolge** (Destruktoren laufen rueckwaerts): `Window` zuerst anlegen (ruft `SDL_Quit`), dann `Gpu`, dann alles mit GPU-Speicher
-  (`Draw2D`, `Mesh`, `Texture`, `Model`), `Sound` vor `Audio`. GPU-Ressourcen muessen vor `SDL_DestroyGPUDevice` sterben.
+  (`Draw2D`, `Mesh`, `Texture`, `Model`, `SkinnedModel`), `Sound` vor `Audio`. GPU-Ressourcen muessen vor `SDL_DestroyGPUDevice` sterben.
 - SDL_GPU Shader-Sets: Vertex-Uniforms **set=1**, Fragment-Samplers **set=2**, Fragment-Uniforms **set=3**. `num_uniform_buffers`/`num_samplers`
   muessen beim Shader-Erzeugen stimmen, sonst Vulkan-Validation-Fehler.
 - Koordinaten: glTF und Engine rechtshaendig, Y oben, UV (0,0) oben links: **nichts umdrehen**. Textur-Pfade sind relativ zur .exe (`SDL_GetBasePath()`).
