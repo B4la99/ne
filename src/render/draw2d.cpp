@@ -281,7 +281,7 @@ void Draw2D::draw(Gpu& gpu){
     if(batches.empty()) return;
     SDL_GPURenderPass* pass = gpu.getPass();
 
-    SDL_BindGPUGraphicsPipeline(pass, pipeline);        // ab hier 2D-Shader
+    gpu.usePipeline(pipeline);                          // ab hier 2D-Shader (Gpu merkt es sich: danach darf wieder 3D kommen)
 
     SDL_GPUBufferBinding vBind = {vertexBuffer, 0};
     SDL_BindGPUVertexBuffers(pass, 0, &vBind, 1);

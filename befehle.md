@@ -77,7 +77,7 @@ Scancode = **physische** Taste (W sitzt immer links oben, auch bei anderem Layou
 |---|---|---|
 | `Mainloop loop;` | `input` (eigenes `Input`), `last` (Zeit des letzten Frames, ns), `dt` (Sekunden seit letztem Frame) | |
 | `loop.run(frame)` | `frame` = `std::function<bool(float dt, const Input& input)>` | läuft, bis `frame` **false** zurückgibt oder das Fenster geschlossen wird. Ablauf pro Durchlauf: `getTime()` -> `input.beginFrame()` -> alle Events holen (`SDL_EVENT_QUIT` beendet, sonst `input.handleEvent(e)`) -> `frame(dt, input)` |
-| `getTime()` (private) | `now = SDL_GetTicksNS()`, `dt = (now - last) / 1e9f`, `last = now` | Zeit in Sekunden. `1e9` = Nanosekunden pro Sekunde |
+| `getTime()` (private) | `now = SDL_GetTicksNS()`, `dt = (now - last) / 1e9f`, `last = now` | Zeit in Sekunden. `1e9` = Nanosekunden pro Sekunde. **`dt` wird auf `Mainloop::MAX_DT` = 0.1 s begrenzt**: bei einem Hänger (Fenster verschoben, Debugger) springen Figuren und Kamera sonst, später auch durch Wände |
 
 Die Geschwindigkeit der Schleife bestimmt die Bildwiederholrate (SDL_GPU wartet beim Präsentieren auf den Monitor). **Alle Bewegung mit `dt` multiplizieren**, dann ist sie auf jedem Rechner gleich schnell: `pos += speed * dt`.
 
@@ -97,7 +97,7 @@ Benutzung: `loop.run([&](float dt, const Input& in){ ...; return true; });` `[&]
 
 | Befehl | Variablen | Warum / was |
 |---|---|---|
-| `start(win)` | `window = win` (gehört `Window`), `device`, `depthFormat` | `SDL_CreateGPUDevice(SPIRV, true, NULL)` (true = Debug-Meldungen), `SDL_ClaimWindowForGPUDevice` (Gerät darf in dieses Fenster zeichnen). Depth-Format: `D32_FLOAT`, falls nicht unterstützt `D24_UNORM`. Dann `createPipeline()` und die weiße Textur `white` (1x1 Pixel) |
+| `start(win)` | `window = win` (gehört `Window`), `device`, `depthFormat` | `SDL_CreateGPUDevice(SPIRV, debugMode, NULL)` (`debugMode` = true nur in Debug-Builds, mit `NDEBUG` (Release) aus), `SDL_ClaimWindowForGPUDevice` (Gerät darf in dieses Fenster zeichnen). Depth-Format: `D32_FLOAT`, falls nicht unterstützt `D24_UNORM`. Dann `createPipeline()` und die weiße Textur `white` (1x1 Pixel) |
 | `createPipeline()` (private) | `pipeline` | lädt `basic.vert.spv` (1 Uniform) und `basic.frag.spv` (1 Sampler). Vertex-Layout: 3 Attribute (Position `FLOAT3` bei `offsetof(Vertex, x)`, Farbe `FLOAT3` bei `r`, UV `FLOAT2` bei `u`), `pitch = sizeof(Vertex)`. Depth Test `LESS` mit Schreiben. `cull_mode = BACK`, `front_face = COUNTER_CLOCKWISE`. Danach Shader freigeben |
 | `createDepth(w, h)` (private) | `depth`, `depthW`, `depthH` | neuer Depth Buffer in Fenstergröße (alter wird vorher freigegeben) |
 | `getDevice()` | gibt `device` | für `Mesh::create`, `Texture::load`, `Draw2D::create` usw. |
@@ -115,6 +115,7 @@ Benutzung: `loop.run([&](float dt, const Input& in){ ...; return true; });` `[&]
 | 4 | `draw(mesh, tex, mvp)` | `mvp` = fertige Matrix | ein Mesh mit Textur, beliebig oft pro Frame. Schickt `mvp` per `SDL_PushGPUVertexUniformData(cmd, 0, ...)` (**für jedes Objekt neu**, weil das Uniform für alle folgenden Draws gilt), bindet die Textur, zeichnet |
 | 4 | `draw(mesh, mvp)` | | wie oben mit weißer Textur |
 | 5 | `endPass()` | | `SDL_EndGPURenderPass`, `pass = nullptr` |
+| 5b | `usePipeline(p)` | `activePipeline` | bindet Pipeline `p` nur, wenn sie nicht schon aktiv ist. **Wer eine eigene Pipeline benutzt (Draw2D), bindet sie hierüber**, dann darf danach wieder 3D gezeichnet werden (die Pipeline wird bei jedem 3D-`draw` neu gebunden, wenn nötig) |
 | 6 | `subGpu()` | | `SDL_SubmitGPUCommandBuffer(cmd)`: abschicken. **Immer aufrufen, auch wenn `getPic()` false war** |
 
 ### Aufräumen
@@ -296,7 +297,7 @@ Eigene Klasse `Input`: `down()` = gehalten, `pressed()` = dieser Frame gedrückt
 
 | Befehl | Variablen | Warum / was |
 |---|---|---|
-| `SDL_CreateGPUDevice(formate, debug, name)` | `formate` = `SDL_GPU_SHADERFORMAT_SPIRV`, `debug` = `true` (Meldungen an), `name` = `NULL` (automatisch) | wählt Grafikkarte und Backend (Vulkan). Gibt `SDL_GPUDevice*` → Member `device`. |
+| `SDL_CreateGPUDevice(formate, debug, name)` | `formate` = `SDL_GPU_SHADERFORMAT_SPIRV`, `debug` = `true` in Debug-Builds, `false` bei `NDEBUG` (Release), `name` = `NULL` (automatisch) | wählt Grafikkarte und Backend (Vulkan). Gibt `SDL_GPUDevice*` → Member `device`. |
 | `SDL_ClaimWindowForGPUDevice(dev, win)` | `device`, `window` | das Device darf in dieses Fenster zeichnen |
 | `SDL_ReleaseWindowFromGPUDevice(dev, win)` | | Gegenstück, im Destruktor |
 | `SDL_DestroyGPUDevice(dev)` | | zum Schluss, nachdem alle Buffer, Texturen und Pipelines freigegeben sind |
@@ -526,7 +527,9 @@ Keine neuen SDL-Befehle, das ist Ordnung auf deiner Seite. Ziel: ein Ding in der
 
 - **Koordinaten:** glTF ist rechtshändig, Y oben, Vorderseiten gegen den Uhrzeigersinn, UV 0,0 = oben links. Das ist genau wie in der Engine, es wird **nichts** umgedreht.
 - **Max. 65535 Vertices** pro Modell (Mesh nutzt `Uint16`). Sonst Log-Meldung und `load` gibt false.
-- **Noch nicht unterstützt:** Normalen/Licht, Animation, Skelette, mehrere Texturen/Materialien pro Modell (alles wird zu einem Mesh mit der ersten Textur), Base-Color-Faktor. Angezeigt wird `Textur * Vertex-Farbe`.
+- **Noch nicht unterstützt:** Normalen/Licht, Animation, Skelette, mehrere Texturen/Materialien pro Modell (alles wird zu einem Mesh mit der ersten Textur), Transparenz in 3D. Angezeigt wird `Textur * Vertex-Farbe * Material-Farbe`.
+- **Materialfarbe:** der `baseColorFactor` des Materials der Primitive (RGB) wird mit der Vertex-Farbe multipliziert (`Model` und `SkinnedModel`). Ein Blender-Modell ohne Textur hat damit seine Material-Farbe statt weiß.
+- **Gespiegelte Teile:** Hat ein Node negative Skalierung (Determinante der Welt-Matrix < 0), dreht sich die Reihenfolge der Dreieck-Ecken um und Backface-Culling würde das Teil von innen zeigen. Der Loader tauscht deshalb bei jedem Dreieck zwei Indices (a,b,c -> a,c,b).
 - Ein Mesh, viele Objects: `o.mesh = model.mesh();` für beliebig viele Objects, nichts wird kopiert.
 
 ### Blender-Export (für dein eigenes Modell)

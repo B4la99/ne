@@ -132,6 +132,13 @@ static bool readSkinPrimitive(const cgltf_primitive& prim, size_t jointCount, Sk
         return false;
     }
 
+    // Materialfarbe (baseColorFactor) auf die Vertex-Farbe multiplizieren, wie bei Model
+    float factor[3] = {1, 1, 1};
+    if(prim.material && prim.material->has_pbr_metallic_roughness){
+        const float* f = prim.material->pbr_metallic_roughness.base_color_factor;
+        factor[0] = f[0]; factor[1] = f[1]; factor[2] = f[2];
+    }
+
     size_t base = out.vertices.size();
     if(base + pos->count > 65535){
         SDL_Log("SkinnedModel: mehr als 65535 Vertices (Mesh nutzt Uint16-Indices)");
@@ -151,7 +158,7 @@ static bool readSkinPrimitive(const cgltf_primitive& prim, size_t jointCount, Sk
 
         float c[4] = {1, 1, 1, 1};
         if(col) cgltf_accessor_read_float(col, i, c, col->type == cgltf_type_vec4 ? 4 : 3);
-        v.r = c[0]; v.g = c[1]; v.b = c[2];
+        v.r = c[0] * factor[0]; v.g = c[1] * factor[1]; v.b = c[2] * factor[2];
 
         cgltf_uint j[4] = {0, 0, 0, 0};
         cgltf_accessor_read_uint(jnt, i, j, 4);         // funktioniert fuer UBYTE und USHORT

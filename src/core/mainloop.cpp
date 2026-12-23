@@ -1,8 +1,12 @@
 #include "core/mainloop.hpp"
+#include <algorithm>
 
 void Mainloop::getTime() {
     Uint64 now = SDL_GetTicksNS();
     dt = (now - last) / 1e9f;
+    // Haengt das Programm kurz (Fenster verschoben, Festplatte, Debugger), waere dt sonst riesig:
+    // Figuren und Kamera wuerden springen (und spaeter durch Waende). Deshalb hoechstens 0.1 s pro Frame.
+    dt = std::min(dt, MAX_DT);
     last = now;
 }
 

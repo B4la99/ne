@@ -42,7 +42,13 @@ Gpu::~Gpu() {
 bool Gpu::start(SDL_Window* win) {
     window = win;
     // SPIRV = unser Shader-Format, true = Debug-Meldungen an
-    device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, true, NULL);
+    // Debug-Modus (Validation-Meldungen) nur in Debug-Builds. CMake setzt NDEBUG bei Release/RelWithDebInfo/MinSizeRel.
+#ifdef NDEBUG
+    const bool debugMode = false;
+#else
+    const bool debugMode = true;
+#endif
+    device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, debugMode, NULL);
 
     // Claim = das Device darf in dieses Fenster zeichnen
     if (!window || !device || !SDL_ClaimWindowForGPUDevice(device, window)) {

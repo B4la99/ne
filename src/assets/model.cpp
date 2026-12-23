@@ -1,4 +1,5 @@
 #include "assets/model.hpp"
+#include <algorithm>
 #include "assets/gltf_texture.hpp"
 #include <string>
 #include <glm/glm.hpp>
@@ -31,6 +32,14 @@ static bool readPrimitive(const cgltf_primitive& prim, const glm::mat4& world, M
         return false;
     }
 
+    // Materialfarbe (baseColorFactor): wird auf die Vertex-Farbe multipliziert. Ohne Material: weiss.
+    // So haben auch Modelle ohne Textur ihre Farbe (die Textur wird spaeter mit der Vertex-Farbe getoent).
+    float factor[3] = {1, 1, 1};
+    if(prim.material && prim.material->has_pbr_metallic_roughness){
+        const float* f = prim.material->pbr_metallic_roughness.base_color_factor;
+        factor[0] = f[0]; factor[1] = f[1]; factor[2] = f[2];
+    }
+
     // Die neuen Vertices kommen HINTER die schon vorhandenen -> Offset fuer die Indices merken
     size_t base = out.vertices.size();
     if(base + pos->count > 65535){
@@ -53,7 +62,7 @@ static bool readPrimitive(const cgltf_primitive& prim, const glm::mat4& world, M
 
         float c[4] = {1, 1, 1, 1};
         if(col) cgltf_accessor_read_float(col, i, c, col->type == cgltf_type_vec4 ? 4 : 3);
-        v.r = c[0]; v.g = c[1]; v.b = c[2];
+        v.r = c[0] * factor[0]; v.g = c[1] * factor[1]; v.b = c[2] * factor[2];
 
         out.vertices.push_back(v);
     }
@@ -64,9 +73,18 @@ static bool readPrimitive(const cgltf_primitive& prim, const glm::mat4& world, M
         SDL_Log("Modell: Indexzahl %zu ist nicht durch 3 teilbar", (size_t)count);
         return false;
     }
-    for(cgltf_size i = 0; i < count; i++){
-        size_t idx = prim.indices ? cgltf_accessor_read_index(prim.indices, i) : i;
-        out.indices.push_back((Uint16)(base + idx));
+    // Gespiegelt (negative Skalierung im Node, Determinante < 0): die Spiegelung dreht die Reihenfolge der
+    // Dreieck-Ecken um, Vorder- und Rueckseite sind vertauscht, und das Backface-Culling wuerde das Teil von
+    // innen zeigen. Deshalb bei jedem Dreieck zwei Indices tauschen (a,b,c -> a,c,b).
+    bool mirrored = glm::determinant(glm::mat3(world)) < 0.0f;
+    for(cgltf_size i = 0; i < count; i += 3){      // count ist durch 3 teilbar (oben geprueft)
+        size_t a = prim.indices ? cgltf_accessor_read_index(prim.indices, i)     : i;
+        size_t b = prim.indices ? cgltf_accessor_read_index(prim.indices, i + 1) : i + 1;
+        size_t c = prim.indices ? cgltf_accessor_read_index(prim.indices, i + 2) : i + 2;
+        if(mirrored) std::swap(b, c);
+        out.indices.push_back((Uint16)(base + a));
+        out.indices.push_back((Uint16)(base + b));
+        out.indices.push_back((Uint16)(base + c));
     }
     return true;
 }

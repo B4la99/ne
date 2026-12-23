@@ -30,6 +30,9 @@ public:
     void draw(const Mesh& mesh, const Texture& tex, const glm::mat4& mvp);      // 4. ein Objekt mit Textur, beliebig oft
     void draw(const Object& obj, const glm::mat4& viewProj);                    // 4. ein Object: Matrix baut Gpu selbst
     void draw(const SkinnedObject& obj, const glm::mat4& viewProj);             // 4. ein Object mit Skelett (Bone-Matrizen aus obj.bones)
+    // Pipeline im laufenden Render Pass binden (nur wenn sie nicht schon aktiv ist). Wer eine eigene Pipeline
+    // benutzt (Draw2D), muss sie hierueber binden, damit Gpu weiss, was gerade aktiv ist.
+    void usePipeline(SDL_GPUGraphicsPipeline* p);
     void endPass();                       // 5. Render Pass beenden
     bool subGpu();                        // 6. abschicken
 
@@ -48,7 +51,6 @@ private:
     // pitch/attrs = wie ein Vertex im Buffer aussieht. Fuer beide Pipelines gleich: Depth Test, Culling.
     SDL_GPUGraphicsPipeline* buildPipeline(const char* vertFile, Uint32 vertUniforms, Uint32 pitch,
                                            const SDL_GPUVertexAttribute* attrs, Uint32 numAttrs);
-    void usePipeline(SDL_GPUGraphicsPipeline* p);   // bindet p nur, wenn nicht schon aktiv
     bool createDepth(Uint32 w, Uint32 h); // neuer Depth Buffer (Start und Fenster-Resize)
 
     SDL_Window* window = nullptr;                 // gehört main, nicht uns
